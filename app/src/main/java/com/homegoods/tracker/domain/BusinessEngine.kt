@@ -1158,7 +1158,7 @@ object BusinessEngine {
 
             val qtySoldAll = pSales.sumOf { it.qty }
             val salesAll = pSales.sumOf { (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0) }
-            val profitAll = pSales.sumOf { (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0) - (it.qty * costUsed) }
+            val profitAll = pSales.sumOf { (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0) - (it.qty * (it.unitCostSnapshot.takeIf { c -> c > 0.0 } ?: costUsed)) }
 
             ProductStockRow(
                 product = product,
@@ -1203,7 +1203,7 @@ object BusinessEngine {
             val subtotal = sale.qty * sale.priceUsed
             val discount = sale.discountAmount.coerceIn(0.0, subtotal)
             val total = (subtotal - discount).coerceAtLeast(0.0)
-            val unitCost = sale.productId?.let { unitCostMap[it] } ?: sale.unitCostSnapshot
+            val unitCost = sale.unitCostSnapshot.takeIf { it > 0.0 } ?: sale.productId?.let { unitCostMap[it] } ?: 0.0
             val cost = sale.qty * unitCost
             val profit = total - cost
             val marginPct = if (total > 0.0) (profit / total) * 100.0 else 0.0
