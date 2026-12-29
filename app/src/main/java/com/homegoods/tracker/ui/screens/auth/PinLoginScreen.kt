@@ -211,7 +211,7 @@ fun PinLoginScreen(
                 )
             } else {
                 Text(
-                    text = "Owner lock enabled • Default PIN: 1234",
+                    text = "Owner lock enabled",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

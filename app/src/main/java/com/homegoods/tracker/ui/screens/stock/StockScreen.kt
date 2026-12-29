@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.stock
 
+import com.homegoods.tracker.ui.components.EditRecordButton
+import com.homegoods.tracker.ui.components.ConfirmDeleteButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -246,9 +248,8 @@ private fun TransferTab(
                             StatusPill(chk.status, BrandColors.AlertRed, BrandColors.AlertRedBg)
                         }
                     }
-                    IconButton(onClick = { onDeleteTransfer(chk.transfer.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(chk.transfer)
+                    ConfirmDeleteButton { onDeleteTransfer(chk.transfer.id) }
                 }
             }
         }

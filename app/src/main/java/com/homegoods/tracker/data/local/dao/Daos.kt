@@ -85,7 +85,7 @@ interface SaleDao {
     @Query("SELECT * FROM sales WHERE isDeleted = 0 ORDER BY dateEpochMillis DESC, id DESC")
     fun observeAll(): Flow<List<SaleEntity>>
 
-    @Query("SELECT COUNT(*) FROM sales WHERE isDeleted = 0")
+    @Query("SELECT COUNT(*) FROM sales")
     suspend fun count(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -166,6 +166,9 @@ interface ProductionDao {
 
 @Dao
 interface TransferDao {
+    @androidx.room.Update
+    suspend fun update(item: TransferEntity)
+
     @Query("SELECT * FROM transfers WHERE isDeleted = 0 ORDER BY dateEpochMillis DESC, id DESC")
     fun observeAll(): Flow<List<TransferEntity>>
 
@@ -190,6 +193,9 @@ interface AdjustmentDao {
 
 @Dao
 interface DebtPaymentDao {
+    @androidx.room.Update
+    suspend fun update(item: DebtPaymentEntity)
+
     @Query("SELECT * FROM debt_payments WHERE isDeleted = 0 ORDER BY dateEpochMillis DESC, id DESC")
     fun observeAll(): Flow<List<DebtPaymentEntity>>
 
@@ -202,6 +208,9 @@ interface DebtPaymentDao {
 
 @Dao
 interface ExpenseDao {
+    @androidx.room.Update
+    suspend fun update(item: ExpenseEntity)
+
     @Query("SELECT * FROM expenses WHERE isDeleted = 0 ORDER BY dateEpochMillis DESC, id DESC")
     fun observeAll(): Flow<List<ExpenseEntity>>
 
@@ -214,6 +223,9 @@ interface ExpenseDao {
 
 @Dao
 interface WorkerPayDao {
+    @androidx.room.Update
+    suspend fun update(item: WorkerPayEntity)
+
     @Query("SELECT * FROM worker_pay WHERE isDeleted = 0 ORDER BY dateEpochMillis DESC, id DESC")
     fun observeAll(): Flow<List<WorkerPayEntity>>
 

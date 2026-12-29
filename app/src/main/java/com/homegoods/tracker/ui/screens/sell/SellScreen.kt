@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.sell
 
+import com.homegoods.tracker.ui.components.EditRecordButton
+import com.homegoods.tracker.ui.components.ConfirmDeleteButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,10 +68,11 @@ fun SellScreen(
     var isCredit by remember { mutableStateOf(false) }
     var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH) }
     val customers = remember(snapshot.parties) { snapshot.parties.filter { it.type == PartyType.CUSTOMER } }
-    var selectedCustomer by remember(customers) { mutableStateOf(customers.firstOrNull()) }
+    var selectedCustomer by remember(customers) { mutableStateOf<com.homegoods.tracker.data.local.entity.PartyEntity?>(null) }
     var newCustomerName by remember { mutableStateOf("") }
     var paidNowText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var showMore by remember { mutableStateOf(false) }
     var showClosingDialog by remember { mutableStateOf(false) }
     var historyFilter by remember { mutableStateOf("") }
 
@@ -102,7 +105,7 @@ fun SellScreen(
         )
     } else null
 
-    val effectiveLines = if (cart.isNotEmpty()) cart else listOfNotNull(draftLineIfValid)
+    val effectiveLines = cart + listOfNotNull(draftLineIfValid)
     val grandTotal = effectiveLines.sumOf { (it.qty * it.unitPrice - it.lineDiscount).coerceAtLeast(0.0) }
     val grandCost = effectiveLines.sumOf { l ->
         val uc = l.unitCostOverride
@@ -202,8 +205,9 @@ fun SellScreen(
                     onValueChange = {
                         itemDesc = it
                         if (linkedProduct != null && !it.equals(linkedProduct!!.name, ignoreCase = true) && !it.contains(linkedProduct!!.name, ignoreCase = true)) {
-                            // Keep linkedProduct if user just adds detail, clear only if completely replaced
-                            if (it.isBlank()) {
+                            // A different name means a different item
+                            run {
+                                unitCostOverrideText = ""
                                 linkedProduct = null
                                 selectedBatchId = null
                             }
@@ -282,6 +286,10 @@ fun SellScreen(
                     NumberInputField(unitPriceText, { unitPriceText = it }, "Price / pc", Modifier.weight(1.2f), suffix = cur)
                 }
 
+                TextButton(onClick = { showMore = !showMore }) {
+                    Text(if (showMore) "Hide cost & discount" else "Cost & discount")
+                }
+                if (showMore) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberInputField(
                         value = unitCostOverrideText,
@@ -299,6 +307,7 @@ fun SellScreen(
                         suffix = cur,
                         modifier = Modifier.weight(1f)
                     )
+                }
                 }
 
                 if (notEnoughStock && stockAtSelectedLoc != null) {
@@ -329,7 +338,7 @@ fun SellScreen(
                         ) {
                             Icon(Icons.Filled.AddShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("+ Add")
+                            Text("Add item")
                         }
                     }
                 }
@@ -456,6 +465,7 @@ fun SellScreen(
                         clearItemFields()
                         paidNowText = ""
                         newCustomerName = ""
+                        selectedCustomer = null
                         note = ""
                     },
                     enabled = canSave,
@@ -465,7 +475,7 @@ fun SellScreen(
                     Icon(Icons.Filled.CheckCircle, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (cart.size > 1) "Save ${cart.size} Items & Receipt" else "Save Sale & Receipt"
+                        if (effectiveLines.size > 1) "Save ${effectiveLines.size} Items & Receipt" else "Save Sale & Receipt"
                     )
                 }
             }
@@ -538,9 +548,8 @@ fun SellScreen(
                                 IconButton(onClick = { onShowReceipt(check.sale) }) {
                                     Icon(Icons.Filled.Share, contentDescription = "Share Receipt", tint = MaterialTheme.colorScheme.primary)
                                 }
-                                IconButton(onClick = { onDeleteSale(check.sale.id) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                                }
+                                EditRecordButton(check.sale)
+                                ConfirmDeleteButton { onDeleteSale(check.sale.id) }
                             }
                         }
                     }

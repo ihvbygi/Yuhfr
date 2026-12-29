@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.production
 
+import com.homegoods.tracker.ui.components.EditRecordButton
+import com.homegoods.tracker.ui.components.ConfirmDeleteButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -275,9 +277,8 @@ private fun SewingTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { onDeleteSewing(s.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(s)
+                    ConfirmDeleteButton { onDeleteSewing(s.id) }
                 }
             }
         }
@@ -530,9 +531,8 @@ private fun FillingTab(
                             )
                         }
                     }
-                    IconButton(onClick = { onDeleteProduction(p.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(p)
+                    ConfirmDeleteButton { onDeleteProduction(p.id) }
                 }
             }
         }

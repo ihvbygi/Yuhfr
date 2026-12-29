@@ -1,5 +1,8 @@
 package com.homegoods.tracker.ui
 
+import com.homegoods.tracker.data.local.PinHasher
+import com.homegoods.tracker.ui.components.BackupDialog
+import com.homegoods.tracker.ui.components.ChangeDefaultPinDialog
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -116,6 +119,15 @@ fun HomeGoodsRoot(
         context.startActivity(Intent.createChooser(intent, title))
     }
 
+    var showBackup by remember { mutableStateOf(false) }
+    if (showBackup) BackupDialog(viewModel) { showBackup = false }
+
+    var pinChanged by remember { mutableStateOf(false) }
+    val needsNewPin = remember(user.pinHash) { PinHasher.verify("1234", user.pinSalt, user.pinHash) }
+    if (snap.settings.requirePinLock && needsNewPin && !pinChanged) {
+        ChangeDefaultPinDialog { viewModel.updateWorkerPin(user.id, it); pinChanged = true }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -135,6 +147,9 @@ fun HomeGoodsRoot(
                     }
                 },
                 actions = {
+                    if (currentTab == AppTab.MORE) {
+                        TextButton(onClick = { showBackup = true }) { Text("Backup") }
+                    }
                     IconButton(onClick = { currentTab = AppTab.PRODUCTION }) {
                         Icon(
                             Icons.Filled.PrecisionManufacturing,

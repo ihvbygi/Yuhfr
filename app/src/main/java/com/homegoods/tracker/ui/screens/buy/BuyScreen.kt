@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.buy
 
+import com.homegoods.tracker.ui.components.EditRecordButton
+import com.homegoods.tracker.ui.components.ConfirmDeleteButton
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -694,9 +696,8 @@ private fun BatchesHistoryTab(
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(MoneyFormatter.birr(b.purchase.totalCost, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                            IconButton(onClick = { onDeleteMaterial(b.purchase.id) }) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                            }
+                            EditRecordButton(b.purchase)
+                            ConfirmDeleteButton { onDeleteMaterial(b.purchase.id) }
                         }
                     }
                     AnimatedUsageBar(
@@ -780,9 +781,8 @@ private fun BatchesHistoryTab(
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(MoneyFormatter.birr(pb.purchase.totalCost, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                            IconButton(onClick = { onDeletePurchase(pb.purchase.id) }) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                            }
+                            EditRecordButton(pb.purchase)
+                            ConfirmDeleteButton { onDeletePurchase(pb.purchase.id) }
                         }
                     }
                 }

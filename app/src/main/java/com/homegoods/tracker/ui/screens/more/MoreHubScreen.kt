@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.more
 
+import com.homegoods.tracker.ui.components.EditRecordButton
+import com.homegoods.tracker.ui.components.ConfirmDeleteButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -234,6 +236,7 @@ private fun DebtsSection(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
                         color = if (row.remaining > 0) BrandColors.AlertRed else BrandColors.ProfitGreen
                     )
+                    EditRecordButton(row.party)
                 }
                 FilledTonalButton(
                     onClick = { payParty = row.party },
@@ -253,9 +256,8 @@ private fun DebtsSection(
                         Text("${formatShortDate(p.dateEpochMillis)} • ${p.paymentMethod.displayName} • ${p.note.ifBlank { "Payment" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(p.amount, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                    IconButton(onClick = { onDeletePayment(p.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(p)
+                    ConfirmDeleteButton { onDeletePayment(p.id) }
                 }
             }
         }
@@ -419,9 +421,8 @@ private fun WorkersSection(
                         Text("${formatShortDate(wp.dateEpochMillis)} • ${wp.paymentMethod.displayName} • ${wp.note}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(wp.amountPaid, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                    IconButton(onClick = { onDeletePay(wp.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(wp)
+                    ConfirmDeleteButton { onDeletePay(wp.id) }
                 }
             }
         }
@@ -575,9 +576,8 @@ private fun ExpensesSection(
                         Text("${snapshot.locationName(e.locationCode)} • ${e.paymentMethod.displayName} • ${formatShortDate(e.dateEpochMillis)}" + if (e.paidTo.isNotBlank()) " • ${e.paidTo}" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(e.amount, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                    IconButton(onClick = { onDeleteExpense(e.id) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = BrandColors.AlertRed)
-                    }
+                    EditRecordButton(e)
+                    ConfirmDeleteButton { onDeleteExpense(e.id) }
                 }
             }
         }

@@ -520,4 +520,23 @@ class MainViewModel @Inject constructor(
     fun deleteProduction(id: Long) { viewModelScope.launch { repository.deleteProduction(id) } }
     fun deleteWorkerPay(id: Long) { viewModelScope.launch { repository.deleteWorkerPay(id) } }
     fun deleteDebtPayment(id: Long) { viewModelScope.launch { repository.deleteDebtPayment(id) } }
+
+    fun updateRecord(record: Any) {
+        viewModelScope.launch {
+            repository.updateRecord(record)
+            _message.emit(AppUiMessage.Info("Changes saved"))
+        }
+    }
+
+    fun fullBackup(onReady: (String) -> Unit) {
+        viewModelScope.launch { onReady(repository.fullBackup()) }
+    }
+
+    fun restore(json: String) {
+        viewModelScope.launch {
+            runCatching { repository.restore(json) }
+                .onSuccess { _message.emit(AppUiMessage.Info("Backup restored")) }
+                .onFailure { _message.emit(AppUiMessage.Error("Restore failed. Data unchanged.")) }
+        }
+    }
 }

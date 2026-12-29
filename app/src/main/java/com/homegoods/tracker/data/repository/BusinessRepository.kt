@@ -1,5 +1,10 @@
 package com.homegoods.tracker.data.repository
 
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.homegoods.tracker.data.local.AppDatabase
 import com.homegoods.tracker.data.local.PinHasher
 import com.homegoods.tracker.data.local.entity.*
@@ -1264,4 +1269,80 @@ class BusinessRepository @Inject constructor(
     suspend fun deleteProduction(id: Long) = db.productionDao().softDelete(id)
     suspend fun deleteWorkerPay(id: Long) = db.workerPayDao().softDelete(id)
     suspend fun deleteDebtPayment(id: Long) = db.debtPaymentDao().softDelete(id)
+
+    suspend fun updateRecord(r: Any) {
+        when (r) {
+            is PartyEntity -> saveParty(r)
+            is SaleEntity -> db.saleDao().update(r)
+            is MaterialPurchaseEntity -> db.materialDao().update(r)
+            is ProductPurchaseEntity -> db.purchaseDao().update(r)
+            is SewingEntity -> db.sewingDao().update(r)
+            is ProductionEntity -> db.productionDao().update(r)
+            is TransferEntity -> db.transferDao().update(r)
+            is DebtPaymentEntity -> db.debtPaymentDao().update(r)
+            is ExpenseEntity -> db.expenseDao().update(r)
+            is WorkerPayEntity -> db.workerPayDao().update(r)
+        }
+    }
+
+    // Full backup: every row of every table, so it can be restored
+    private fun tables(): List<String> {
+        val c = db.openHelper.writableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'room_%' AND name != 'android_metadata'"
+        )
+        return c.use { buildList { while (it.moveToNext()) add(it.getString(0)) } }
+    }
+
+    suspend fun fullBackup(): String = withContext(Dispatchers.IO) {
+        val root = JSONObject()
+        db.runInTransaction {
+            tables().forEach { t ->
+                val rows = JSONArray()
+                db.openHelper.writableDatabase.query("SELECT * FROM `$t`").use { c ->
+                    while (c.moveToNext()) {
+                        val o = JSONObject()
+                        for (i in 0 until c.columnCount) {
+                            o.put(c.getColumnName(i), when (c.getType(i)) {
+                                Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+                                Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
+                                Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i)
+                                else -> c.getString(i)
+                            })
+                        }
+                        rows.put(o)
+                    }
+                }
+                root.put(t, rows)
+            }
+        }
+        root.toString()
+    }
+
+    // All or nothing: any error rolls back and keeps the current data
+    suspend fun restore(json: String) = withContext(Dispatchers.IO) {
+        val root = JSONObject(json)
+        db.runInTransaction {
+            val sql = db.openHelper.writableDatabase
+            val names = tables()
+            require(names.all { root.has(it) }) { "Not a full backup file" }
+            names.forEach { t ->
+                sql.execSQL("DELETE FROM `$t`")
+                val rows = root.getJSONArray(t)
+                for (i in 0 until rows.length()) {
+                    val o = rows.getJSONObject(i)
+                    val v = ContentValues()
+                    o.keys().forEach { k ->
+                        when (val x = o.get(k)) {
+                            JSONObject.NULL -> v.putNull(k)
+                            is Int -> v.put(k, x)
+                            is Long -> v.put(k, x)
+                            is Number -> v.put(k, x.toDouble())
+                            else -> v.put(k, x.toString())
+                        }
+                    }
+                    sql.insert(t, SQLiteDatabase.CONFLICT_REPLACE, v)
+                }
+            }
+        }
+    }
 }
