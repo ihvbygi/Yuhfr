@@ -145,6 +145,16 @@ fun SellScreen(
         saveToCatalog = false
     }
 
+    val pickProduct: (com.homegoods.tracker.data.local.entity.ProductEntity) -> Unit = { p ->
+                        linkedProduct = p
+                        selectedBatchId = null
+                        itemDesc = p.name
+                        category = p.category
+                        unitPriceText = MoneyFormatter.qty(p.sellingPrice).replace(",", "")
+                        val cost = snapshot.stockRows.firstOrNull { it.product.id == p.id }?.costUsed ?: 0.0
+                        unitCostOverrideText = if (cost > 0) MoneyFormatter.qty(cost).replace(",", "") else ""
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -199,6 +209,30 @@ fun SellScreen(
                     }
                 }
 
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(snapshot.products) { p ->
+                        val left = snapshot.stockRows.firstOrNull { it.product.id == p.id }?.stockAt(selectedLoc) ?: 0.0
+                        val picked = linkedProduct?.id == p.id
+                        Card(
+                            onClick = { pickProduct(p) },
+                            modifier = Modifier.width(140.dp).height(124.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            border = if (picked) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+                        ) {
+                            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Column {
+                                    Text(MoneyFormatter.birr(p.sellingPrice, cur), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                                    Text("${MoneyFormatter.qty(left)} in stock", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Free-text item description with quick catalog pills!
                 FreeTextWithQuickPicks(
                     value = itemDesc,
@@ -213,23 +247,15 @@ fun SellScreen(
                             }
                         }
                     },
-                    label = "Describe item sold (or tap a chip)",
+                    label = "Item name (or tap a product)",
                     placeholder = "e.g. Floral king bed cover, Blue velvet pillow...",
-                    suggestions = snapshot.products,
+                    suggestions = emptyList(),
                     suggestionLabel = { p ->
                         val st = snapshot.stockRows.firstOrNull { it.product.id == p.id }?.stockAt(selectedLoc) ?: 0.0
                         "${p.name} (${MoneyFormatter.qty(st)})"
                     },
                     isSelected = { linkedProduct?.id == it.id },
-                    onPickSuggestion = { p ->
-                        linkedProduct = p
-                        selectedBatchId = null
-                        itemDesc = p.name
-                        category = p.category
-                        unitPriceText = MoneyFormatter.qty(p.sellingPrice).replace(",", "")
-                        val cost = snapshot.stockRows.firstOrNull { it.product.id == p.id }?.costUsed ?: 0.0
-                        unitCostOverrideText = if (cost > 0) MoneyFormatter.qty(cost).replace(",", "") else ""
-                    }
+                    onPickSuggestion = pickProduct
                 )
 
                 if (linkedProduct == null && itemDesc.isNotBlank()) {

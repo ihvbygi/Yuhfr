@@ -1,5 +1,7 @@
 package com.homegoods.tracker.ui.screens.home
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,27 +59,25 @@ fun HomeScreen(
     ) {
         // Period switcher
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF3B2F14), Color(0xFF17181F))))
+                    .border(1.dp, BrandColors.TealPrimary.copy(alpha = 0.4f), RoundedCornerShape(28.dp))
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when (period) {
-                            DashboardPeriod.TODAY -> "Today's Pulse"
-                            DashboardPeriod.WEEK -> "Last 7 Days"
-                            DashboardPeriod.MONTH -> "Last 30 Days"
-                            DashboardPeriod.ALL -> "All-Time Overview"
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${dash.saleCount} receipt(s) • Avg ${MoneyFormatter.birr(dash.avgSaleValue, cur)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text("SALES • ${period.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = BrandColors.TealPrimary)
+                Text(MoneyFormatter.birr(dash.salesTotal, cur), fontSize = 36.sp, fontWeight = FontWeight.Bold, color = BrandColors.Ink)
+                Text(
+                    "${dash.saleCount} receipt(s) • Net profit ${MoneyFormatter.birr(dash.netProfit, cur)}",
+                    style = MaterialTheme.typography.bodyMedium, color = BrandColors.InkMuted
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onNavigateSell, modifier = Modifier.weight(1f).height(52.dp)) { Text("New sale") }
+                    OutlinedButton(onClick = onNavigateStock, modifier = Modifier.weight(1f).height(52.dp)) { Text("Stock") }
                 }
             }
             Spacer(Modifier.height(8.dp))
