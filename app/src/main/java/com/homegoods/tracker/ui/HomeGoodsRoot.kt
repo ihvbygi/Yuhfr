@@ -274,6 +274,7 @@ private fun HomeGoodsRootContent(
             composable(AppRoute.BUY.route) {
                 BuyScreen(
                     snapshot = snap,
+                    draftStore = viewModel.draftStore,
                     onRecordPurchase = viewModel::recordPurchase,
                     onRecordMaterial = viewModel::recordMaterial,
                     onDeletePurchase = viewModel::deletePurchase,
