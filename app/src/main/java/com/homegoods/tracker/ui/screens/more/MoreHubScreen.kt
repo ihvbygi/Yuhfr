@@ -26,6 +26,7 @@ import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
 import com.homegoods.tracker.ui.theme.BrandColors
+import java.time.LocalDate
 import kotlin.math.abs
 
 enum class MoreSection(val title: String) {
@@ -44,12 +45,12 @@ fun MoreHubScreen(
     syncStatus: SyncStatus,
     initialSection: MoreSection = MoreSection.HUB,
     onOpenProduction: () -> Unit,
-    onRecordDebtPayment: (partyId: Long, amount: Double, method: PaymentMethod, locationCode: String?, note: String) -> Unit,
+    onRecordDebtPayment: (partyId: Long, amount: Double, method: PaymentMethod, locationCode: String?, note: String, businessDate: String, paidFromDrawer: String?) -> Unit,
     onSaveParty: (PartyEntity) -> Unit,
-    onRecordWorkerPay: (workerId: Long, payType: WorkerPayType, customAmount: Double?, method: PaymentMethod, note: String) -> Unit,
+    onRecordWorkerPay: (workerId: Long, payType: WorkerPayType, customAmount: Double?, method: PaymentMethod, note: String, businessDate: String, paidFromDrawer: String?) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
     onUpdateWorkerPin: (workerId: Long, newPin: String) -> Unit,
-    onRecordExpense: (category: String, locationCode: String, description: String, amount: Double, method: PaymentMethod, paidTo: String) -> Unit,
+    onRecordExpense: (category: String, locationCode: String, description: String, amount: Double, method: PaymentMethod, paidTo: String, businessDate: String, paidFromDrawer: String?) -> Unit,
     onDeleteExpense: (Long) -> Unit,
     onDeleteWorkerPay: (Long) -> Unit,
     onDeleteDebtPayment: (Long) -> Unit,
@@ -176,7 +177,7 @@ private fun HubMenu(
 private fun DebtsSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordPayment: (Long, Double, PaymentMethod, String?, String) -> Unit,
+    onRecordPayment: (Long, Double, PaymentMethod, String?, String, String, String?) -> Unit,
     onSaveParty: (PartyEntity) -> Unit,
     onDeletePayment: (Long) -> Unit
 ) {
@@ -289,6 +290,7 @@ private fun DebtsSection(
     }
 
     payParty?.let { party ->
+        var businessDate by remember { mutableStateOf(LocalDate.now().toString()) }
         var amountText by remember { mutableStateOf("") }
         var method by remember { mutableStateOf(PaymentMethod.CASH) }
         var note by remember { mutableStateOf("") }
@@ -298,10 +300,18 @@ private fun DebtsSection(
             title = { Text("Payment: ${party.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it },
+                        labelPrefix = "Date",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     NumberInputField(amountText, { amountText = it }, "Amount", suffix = cur)
                     PaymentMethodChipRow(selected = method, onSelect = { method = it })
                     if (party.type == PartyType.CUSTOMER) {
                         DropdownPickerField("Received at", snapshot.locationName(loc), LocationCodes.STOCK_LOCATIONS, { snapshot.locationName(it) }, { loc = it })
+                    } else if (method == PaymentMethod.CASH) {
+                        DropdownPickerField("Paid from drawer", snapshot.locationName(loc), LocationCodes.STOCK_LOCATIONS, { snapshot.locationName(it) }, { loc = it })
                     }
                     OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 }
@@ -310,7 +320,15 @@ private fun DebtsSection(
                 Button(
                     enabled = (amountText.toDoubleOrNull() ?: 0.0) > 0,
                     onClick = {
-                        onRecordPayment(party.id, amountText.toDoubleOrNull() ?: 0.0, method, if (party.type == PartyType.CUSTOMER) loc else null, note)
+                        onRecordPayment(
+                            party.id,
+                            amountText.toDoubleOrNull() ?: 0.0,
+                            method,
+                            if (party.type == PartyType.CUSTOMER) loc else null,
+                            note,
+                            businessDate,
+                            if (method == PaymentMethod.CASH) loc else null
+                        )
                         payParty = null
                     }
                 ) { Text("Save") }
@@ -324,7 +342,7 @@ private fun DebtsSection(
 private fun WorkersSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordPay: (Long, WorkerPayType, Double?, PaymentMethod, String) -> Unit,
+    onRecordPay: (Long, WorkerPayType, Double?, PaymentMethod, String, String, String?) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
     onDeletePay: (Long) -> Unit
 ) {
@@ -469,15 +487,23 @@ private fun WorkersSection(
     }
 
     payWorker?.let { w ->
+        var businessDate by remember { mutableStateOf(LocalDate.now().toString()) }
         var type by remember { mutableStateOf(if (w.role == UserRole.SHOP) WorkerPayType.DAILY_EXTRA else WorkerPayType.PIECE_PAY) }
         var amountText by remember { mutableStateOf("") }
         var method by remember { mutableStateOf(PaymentMethod.CASH) }
+        var drawer by remember { mutableStateOf(LocationCodes.SHOP_2) }
         var note by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { payWorker = null },
             title = { Text("Pay ${w.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it },
+                        labelPrefix = "Date",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     DropdownPickerField("Payment type", type.displayName, WorkerPayType.entries, { it.displayName }, { type = it })
                     val stdHint = when (type) {
                         WorkerPayType.DAILY_EXTRA -> "Leave blank for standard ${MoneyFormatter.birr(snapshot.settings.dailyExtraBirr, cur)}"
@@ -487,6 +513,9 @@ private fun WorkersSection(
                     }
                     NumberInputField(amountText, { amountText = it }, "Amount", suffix = cur, supportingText = stdHint)
                     PaymentMethodChipRow(selected = method, onSelect = { method = it })
+                    if (method == PaymentMethod.CASH) {
+                        DropdownPickerField("Paid from drawer", snapshot.locationName(drawer), LocationCodes.STOCK_LOCATIONS, { snapshot.locationName(it) }, { drawer = it })
+                    }
                     OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 }
             },
@@ -494,7 +523,7 @@ private fun WorkersSection(
                 val custom = amountText.toDoubleOrNull()
                 val canSave = custom != null && custom > 0 || type == WorkerPayType.DAILY_EXTRA || type == WorkerPayType.MONTHLY_EXTRA || type == WorkerPayType.SALARY
                 Button(enabled = canSave, onClick = {
-                    onRecordPay(w.id, type, custom, method, note)
+                    onRecordPay(w.id, type, custom, method, note, businessDate, if (method == PaymentMethod.CASH) drawer else null)
                     payWorker = null
                 }) { Text("Save") }
             },
@@ -523,11 +552,13 @@ private fun WorkersSection(
 private fun ExpensesSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordExpense: (String, String, String, Double, PaymentMethod, String) -> Unit,
+    onRecordExpense: (String, String, String, Double, PaymentMethod, String, String, String?) -> Unit,
     onDeleteExpense: (Long) -> Unit
 ) {
+    var businessDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var category by remember { mutableStateOf(Categories.EXPENSE_CATEGORIES.first()) }
     var loc by remember { mutableStateOf(LocationCodes.SHOP_2) }
+    var drawer by remember { mutableStateOf(LocationCodes.SHOP_2) }
     var desc by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
@@ -540,7 +571,17 @@ private fun ExpensesSection(
     ) {
         item {
             SectionCard {
-                Text("Add expense", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Add expense", style = MaterialTheme.typography.titleMedium)
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it }
+                    )
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DropdownPickerField("Category", category, Categories.EXPENSE_CATEGORIES, { it }, { category = it }, Modifier.weight(1f))
                     DropdownPickerField("Location", snapshot.locationName(loc), LocationCodes.EXPENSE_LOCATIONS, { snapshot.locationName(it) }, { loc = it }, Modifier.weight(1f))
@@ -551,17 +592,20 @@ private fun ExpensesSection(
                     OutlinedTextField(paidTo, { paidTo = it }, label = { Text("Paid to") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
                 }
                 PaymentMethodChipRow(selected = method, onSelect = { method = it })
+                if (method == PaymentMethod.CASH) {
+                    DropdownPickerField("Paid from drawer", snapshot.locationName(drawer), LocationCodes.STOCK_LOCATIONS, { snapshot.locationName(it) }, { drawer = it })
+                }
                 Button(
                     onClick = {
                         val amt = amountText.toDoubleOrNull() ?: return@Button
-                        onRecordExpense(category, loc, desc.ifBlank { category }, amt, method, paidTo)
+                        onRecordExpense(category, loc, desc.ifBlank { category }, amt, method, paidTo, businessDate, if (method == PaymentMethod.CASH) drawer else null)
                         desc = ""
                         amountText = ""
                         paidTo = ""
                     },
                     enabled = (amountText.toDoubleOrNull() ?: 0.0) > 0,
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) { Text("Save Expense") }
             }
         }

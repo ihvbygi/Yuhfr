@@ -451,7 +451,9 @@ class MainViewModel @Inject constructor(
         amount: Double,
         paymentMethod: PaymentMethod,
         locationCode: String?,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = locationCode
     ) {
         viewModelScope.launch {
             repository.recordDebtPayment(
@@ -460,7 +462,9 @@ class MainViewModel @Inject constructor(
                 paymentMethod = paymentMethod,
                 locationCode = locationCode,
                 note = note,
-                recordedByWorkerId = currentUser.value?.id
+                recordedByWorkerId = currentUser.value?.id,
+                businessDate = businessDate,
+                paidFromDrawer = paidFromDrawer
             )
             _message.emit(AppUiMessage.Info("Payment recorded"))
         }
@@ -472,10 +476,21 @@ class MainViewModel @Inject constructor(
         description: String,
         amount: Double,
         paymentMethod: PaymentMethod,
-        paidTo: String
+        paidTo: String,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = locationCode
     ) {
         viewModelScope.launch {
-            repository.recordExpense(category, locationCode, description, amount, paymentMethod, paidTo)
+            repository.recordExpense(
+                category = category,
+                locationCode = locationCode,
+                description = description,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                paidTo = paidTo,
+                businessDate = businessDate,
+                paidFromDrawer = paidFromDrawer
+            )
             _message.emit(AppUiMessage.Info("Expense saved"))
         }
     }
@@ -485,10 +500,20 @@ class MainViewModel @Inject constructor(
         payType: WorkerPayType,
         customAmount: Double?,
         paymentMethod: PaymentMethod,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = null
     ) {
         viewModelScope.launch {
-            repository.recordWorkerPay(workerId, payType, customAmount, paymentMethod, note)
+            repository.recordWorkerPay(
+                workerId = workerId,
+                payType = payType,
+                customAmount = customAmount,
+                paymentMethod = paymentMethod,
+                note = note,
+                businessDate = businessDate,
+                paidFromDrawer = paidFromDrawer
+            )
             _message.emit(AppUiMessage.Info("Worker payment saved"))
         }
     }
