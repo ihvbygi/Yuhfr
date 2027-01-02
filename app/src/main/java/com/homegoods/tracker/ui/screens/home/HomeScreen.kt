@@ -19,10 +19,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.homegoods.tracker.data.local.entity.PaymentMethod
+import androidx.compose.foundation.clickable
+import com.homegoods.tracker.domain.AttentionTarget
 import com.homegoods.tracker.domain.BusinessSnapshot
 import com.homegoods.tracker.domain.DashboardPeriod
 import com.homegoods.tracker.domain.LocationCodes
+import com.homegoods.tracker.domain.MathExplanation
 import com.homegoods.tracker.domain.MoneyFormatter
+import com.homegoods.tracker.domain.SmartInsights
 import com.homegoods.tracker.ui.components.*
 import com.homegoods.tracker.ui.theme.BrandColors
 import kotlin.math.abs
@@ -49,6 +53,14 @@ fun HomeScreen(
     val pendingShop1 = remember(snapshot.dailyClosings) {
         snapshot.dailyClosings.filter { it.locationCode == LocationCodes.SHOP_1 && !it.handedOverToOwner }
     }
+    val attentionItems = remember(snapshot) { SmartInsights.buildNeedsAttention(snapshot) }
+    val cottonForecast = remember(snapshot) { SmartInsights.cottonRunOutForecast(snapshot) }
+    val moneySummary = remember(snapshot) { SmartInsights.computeWhereIsMyMoney(snapshot) }
+    var activeMath by remember { mutableStateOf<MathExplanation?>(null) }
+
+    activeMath?.let { exp ->
+        ShowTheMathDialog(explanation = exp, onDismiss = { activeMath = null })
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -68,7 +80,7 @@ fun HomeScreen(
             }
         }
 
-        // Main Flat Hero Card: Net profit large, Sales | Cash in | Owed to me
+        // Main Flat Hero Card: Net profit large (tap to Show the math), Sales | Cash in | Owed to me
         item {
             SectionCard {
                 Row(
@@ -77,7 +89,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Net profit (${period.label})",
+                        text = "Net profit (${period.label}) • Tap for math",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -92,7 +104,19 @@ fun HomeScreen(
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-                    color = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed
+                    color = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
+                    modifier = Modifier.clickable {
+                        activeMath = MathExplanation(
+                            title = "Net Profit (${period.label})",
+                            formula = "Net profit = Sales - COGS - Expenses - Shop worker pay",
+                            valuesUsed = "Sales: ${MoneyFormatter.birr(dash.salesTotal, cur)}\n" +
+                                "COGS: ${MoneyFormatter.birr(dash.costOfGoodsSold, cur)}\n" +
+                                "Expenses: ${MoneyFormatter.birr(dash.expensesTotal, cur)}\n" +
+                                "Shop pay: ${MoneyFormatter.birr(dash.shopWorkerPayTotal, cur)}",
+                            result = MoneyFormatter.birr(dash.netProfit, cur),
+                            sourceNote = "Piece pay (sewing + filling) is inside pillow COGS, never subtracted twice."
+                        )
+                    }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -117,6 +141,84 @@ fun HomeScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) { Text("Stock") }
                 }
+            }
+        }
+
+        // Needs Attention (max 3 items, Section 6.9)
+        if (attentionItems.isNotEmpty()) {
+            item {
+                SectionCard {
+                    SectionHeader("Needs attention")
+                    attentionItems.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    when (item.target) {
+                                        AttentionTarget.CLOSINGS -> onNavigateClosings()
+                                        AttentionTarget.MAKE -> onNavigateProduction()
+                                        AttentionTarget.BUY -> onNavigateBuy()
+                                        AttentionTarget.STOCK -> onNavigateStock()
+                                        AttentionTarget.DEBTS -> onNavigateDebts()
+                                        AttentionTarget.SELL -> onNavigateSell()
+                                        else -> {}
+                                    }
+                                }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            StatusPill(
+                                text = if (item.isError) "Check" else "Info",
+                                textColor = if (item.isError) BrandColors.AlertRed else BrandColors.WarnAmber,
+                                backgroundColor = if (item.isError) BrandColors.AlertRedBg else BrandColors.WarnAmberBg
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cotton left & run-out forecast (Section 6.7)
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Cotton left", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${MoneyFormatter.qty(snapshot.costing.cottonInHandKg)} kg",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+                        )
+                    }
+                    StatusPill(
+                        text = cottonForecast,
+                        textColor = MaterialTheme.colorScheme.primary,
+                        backgroundColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    )
+                }
+            }
+        }
+
+        // Where is my money? (Section 6.6)
+        item {
+            SectionCard {
+                SectionHeader("Where is my money?")
+                MetricRow("Cotton value", MoneyFormatter.birr(moneySummary.cottonValue, cur))
+                MetricRow("Cloth value", MoneyFormatter.birr(moneySummary.clothValue, cur))
+                MetricRow("Finished stock (cost)", MoneyFormatter.birr(moneySummary.finishedStockValue, cur))
+                MetricRow("Customers owe you", MoneyFormatter.birr(moneySummary.customerDebts, cur))
+                MetricRow("Cash collected (all)", MoneyFormatter.birr(moneySummary.cashCollectedAllTime, cur))
+                MetricRow("Less: supplier debts", "-${MoneyFormatter.birr(moneySummary.supplierDebts, cur)}", BrandColors.AlertRed)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                MetricRow("Estimated total", MoneyFormatter.birr(moneySummary.netWorth, cur), MaterialTheme.colorScheme.primary, bold = true)
             }
         }
 
