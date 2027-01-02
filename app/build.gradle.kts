@@ -74,7 +74,8 @@ android {
         }
     }
     sourceSets {
-        getByName("test").assets.srcDir("$projectDir/schemas")
+        // Robolectric's unitTest assets resolve from mergeDebugAssets; release APKs do not include schemas.
+        getByName("debug").assets.srcDir("$projectDir/schemas")
     }
 }
 

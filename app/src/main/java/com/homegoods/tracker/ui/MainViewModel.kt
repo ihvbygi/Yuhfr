@@ -92,13 +92,6 @@ class MainViewModel @Inject constructor(
         _lastReceiptText.value = null
     }
 
-    fun loadSampleData() {
-        viewModelScope.launch {
-            repository.loadSampleTransactions()
-            _message.emit(AppUiMessage.Info("Sample batches, 2 pillow types & 7-day sales loaded!"))
-        }
-    }
-
     fun triggerSyncCheck() {
         viewModelScope.launch {
             val res = repository.syncGateway.syncNow()

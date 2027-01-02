@@ -794,9 +794,9 @@ abstract class AppDatabase : RoomDatabase() {
                         `productId` INTEGER,
                         `itemDescription` TEXT NOT NULL,
                         `qtyChange` REAL NOT NULL,
+                        `reason` TEXT NOT NULL,
                         `kind` TEXT NOT NULL,
                         `unitCostSnapshotSantim` INTEGER,
-                        `reason` TEXT NOT NULL,
                         `recordedByWorkerId` INTEGER,
                         `updatedAt` INTEGER NOT NULL,
                         `isSynced` INTEGER NOT NULL,
@@ -806,15 +806,15 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("""
                     INSERT INTO `adjustments_new` (
                         id, uuid, dateEpochMillis, businessDate, createdAt,
-                        locationCode, productId, itemDescription, qtyChange, kind,
-                        unitCostSnapshotSantim, reason, recordedByWorkerId,
+                        locationCode, productId, itemDescription, qtyChange, reason, kind,
+                        unitCostSnapshotSantim, recordedByWorkerId,
                         updatedAt, isSynced, isDeleted
                     )
                     SELECT
                         id, uuid, dateEpochMillis, $bDate, dateEpochMillis,
-                        locationCode, productId, itemDescription, qtyChange,
+                        locationCode, productId, itemDescription, qtyChange, reason,
                         ${V3Conversion.sqlAdjustmentKind("reason")},
-                        NULL, reason, recordedByWorkerId,
+                        NULL, recordedByWorkerId,
                         updatedAt, isSynced, isDeleted
                     FROM adjustments
                 """.trimIndent())

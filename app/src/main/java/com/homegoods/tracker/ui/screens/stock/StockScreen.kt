@@ -84,8 +84,9 @@ private fun StockLevelsTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(row.product.name, style = MaterialTheme.typography.titleMedium)
-                        val recipeInfo = if (row.product.type == ProductType.MADE && row.product.cottonKgPerUnit != null) {
-                            " • ${MoneyFormatter.qty(row.product.cottonKgPerUnit)} kg cotton/pc"
+                        val cottonKgPerUnit = row.product.cottonKgPerUnit
+                        val recipeInfo = if (row.product.type == ProductType.MADE && cottonKgPerUnit != null) {
+                            " • ${MoneyFormatter.qty(cottonKgPerUnit)} kg cotton/pc"
                         } else ""
                         Text(
                             "${row.product.category} • ${row.product.type.name.lowercase().replaceFirstChar { it.uppercase() }}$recipeInfo",

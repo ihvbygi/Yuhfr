@@ -523,17 +523,19 @@ object BusinessEngine {
             lastCostByKind[normKind] = unitCost
 
             val isLegacyMeters = normKind.isCloth && m.purchaseUnit.equals("m", ignoreCase = true)
+            val mMetersPerKg = m.metersPerKg
+            val mTotalMetersEst = m.totalMetersEstimate
             val metersPerKg = when {
                 !normKind.isCloth -> 0.0
                 isLegacyMeters -> 1.0
-                m.metersPerKg != null && m.metersPerKg > 0.0 -> m.metersPerKg
-                m.totalMetersEstimate != null && m.totalMetersEstimate > 0.0 && m.qty > 0.0 -> m.totalMetersEstimate / m.qty
+                mMetersPerKg != null && mMetersPerKg > 0.0 -> mMetersPerKg
+                mTotalMetersEst != null && mTotalMetersEst > 0.0 && m.qty > 0.0 -> mTotalMetersEst / m.qty
                 else -> settings.metersPerKgFor(normKind)
             }
             val totalMetersEst = when {
                 !normKind.isCloth -> 0.0
                 isLegacyMeters -> m.qty
-                m.totalMetersEstimate != null && m.totalMetersEstimate > 0.0 -> m.totalMetersEstimate
+                mTotalMetersEst != null && mTotalMetersEst > 0.0 -> mTotalMetersEst
                 else -> m.qty * metersPerKg
             }
             batchTrackers += MutableMaterialBatch(
@@ -570,8 +572,9 @@ object BusinessEngine {
             val metersPerKg = explicit?.effectiveMetersPerKg?.takeIf { it > 0.0 }
                 ?: if (isLegacyMeterBatches) 1.0 else defaultMPerKg
 
+            val sClothKgUsed = s.clothKgUsed
             val kgEquivalent = when {
-                s.clothKgUsed != null && s.clothKgUsed > 0.0 -> s.clothKgUsed
+                sClothKgUsed != null && sClothKgUsed > 0.0 -> sClothKgUsed
                 isLegacyMeterBatches -> s.clothGivenMeters
                 else -> s.clothGivenMeters / metersPerKg
             }
@@ -727,9 +730,10 @@ object BusinessEngine {
 
         for (p in sortedProd) {
             val prod = productMap[p.productId]
+            val pCottonKgPerUnit = prod?.cottonKgPerUnit
             val stdPerUnit = when {
                 p.standardCottonKgPerUnit > 0.0 -> p.standardCottonKgPerUnit
-                prod?.cottonKgPerUnit != null && prod.cottonKgPerUnit > 0.0 -> prod.cottonKgPerUnit
+                pCottonKgPerUnit != null && pCottonKgPerUnit > 0.0 -> pCottonKgPerUnit
                 p.pillowsMade > 0.0 -> p.cottonGivenKg / p.pillowsMade
                 else -> 0.0
             }
@@ -1060,7 +1064,8 @@ object BusinessEngine {
         costing: CostingSummary,
         purchases: List<ProductPurchaseEntity>
     ): Double {
-        if (product.manualCost != null && product.manualCost > 0.0) return product.manualCost
+        val manualCost = product.manualCost
+        if (manualCost != null && manualCost > 0.0) return manualCost
         if (product.type == ProductType.MADE) {
             val econ = costing.pillowEconomics.firstOrNull { it.product.id == product.id }
             return econ?.totalUnitCost?.takeIf { it > 0.0 } ?: costing.costPerFinishedPillow

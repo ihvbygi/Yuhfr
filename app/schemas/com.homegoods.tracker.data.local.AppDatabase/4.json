@@ -1418,7 +1418,7 @@
       },
       {
         "tableName": "adjustments",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uuid` TEXT NOT NULL, `dateEpochMillis` INTEGER NOT NULL, `businessDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `locationCode` TEXT NOT NULL, `productId` INTEGER, `itemDescription` TEXT NOT NULL, `qtyChange` REAL NOT NULL, `kind` TEXT NOT NULL, `unitCostSnapshotSantim` INTEGER, `reason` TEXT NOT NULL, `recordedByWorkerId` INTEGER, `updatedAt` INTEGER NOT NULL, `isSynced` INTEGER NOT NULL, `isDeleted` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uuid` TEXT NOT NULL, `dateEpochMillis` INTEGER NOT NULL, `businessDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `locationCode` TEXT NOT NULL, `productId` INTEGER, `itemDescription` TEXT NOT NULL, `qtyChange` REAL NOT NULL, `reason` TEXT NOT NULL, `kind` TEXT NOT NULL, `unitCostSnapshotSantim` INTEGER, `recordedByWorkerId` INTEGER, `updatedAt` INTEGER NOT NULL, `isSynced` INTEGER NOT NULL, `isDeleted` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1475,6 +1475,12 @@
             "notNull": true
           },
           {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
             "fieldPath": "kind",
             "columnName": "kind",
             "affinity": "TEXT",
@@ -1485,12 +1491,6 @@
             "columnName": "unitCostSnapshotSantim",
             "affinity": "INTEGER",
             "notNull": false
-          },
-          {
-            "fieldPath": "reason",
-            "columnName": "reason",
-            "affinity": "TEXT",
-            "notNull": true
           },
           {
             "fieldPath": "recordedByWorkerId",

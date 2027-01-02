@@ -56,7 +56,6 @@ fun MoreHubScreen(
     onMarkClosingHandedOver: (Long, Boolean) -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
     onSaveSettings: (AppSettingsEntity) -> Unit,
-    onLoadSampleData: () -> Unit,
     onExportBackup: () -> Unit,
     onExportSalesCsv: () -> Unit,
     onCheckSync: () -> Unit
@@ -93,7 +92,6 @@ fun MoreHubScreen(
                 onSaveSettings = onSaveSettings,
                 onUpdateWorkerPin = onUpdateWorkerPin,
                 onSaveWorker = onSaveWorker,
-                onLoadSampleData = onLoadSampleData,
                 onExportBackup = onExportBackup,
                 onExportSalesCsv = onExportSalesCsv,
                 onCheckSync = onCheckSync
@@ -450,15 +448,15 @@ private fun WorkersSection(
             confirmButton = {
                 Button(enabled = name.isNotBlank(), onClick = {
                     val salt = PinHasher.generateSalt()
-                    val rateVal = rateText.toDoubleOrNull() ?: 0.0
+                    val rateSantim = com.homegoods.tracker.domain.Units.birrToSantim(rateText.toDoubleOrNull() ?: 0.0)
                     onSaveWorker(
                         WorkerEntity(
                             name = name.trim(),
                             role = role,
                             assignedLocation = if (role == UserRole.SHOP) LocationCodes.SHOP_1 else LocationCodes.STORAGE,
-                            ratePerPiece = if (role == UserRole.SHOP) 0.0 else rateVal,
-                            baseMonthlySalary = if (role == UserRole.SHOP) rateVal else 0.0,
-                            monthsWorked = if (role == UserRole.SHOP) 1.0 else 0.0,
+                            ratePerPieceSantim = if (role == UserRole.SHOP) 0L else rateSantim,
+                            baseMonthlySalarySantim = if (role == UserRole.SHOP) rateSantim else 0L,
+                            legacyMonthsWorked = if (role == UserRole.SHOP) 1.0 else 0.0,
                             pinHash = PinHasher.hash("0000", salt),
                             pinSalt = salt
                         )
@@ -512,7 +510,7 @@ private fun WorkersSection(
             text = { NumberInputField(mText, { mText = it }, "Months worked so far") },
             confirmButton = {
                 Button(onClick = {
-                    onSaveWorker(w.copy(monthsWorked = mText.toDoubleOrNull() ?: 0.0))
+                    onSaveWorker(w.copy(legacyMonthsWorked = mText.toDoubleOrNull() ?: 0.0))
                     editMonthsWorker = null
                 }) { Text("Save") }
             },
