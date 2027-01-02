@@ -180,6 +180,36 @@ private fun HomeGoodsRootContent(
             onSaveSettings = viewModel::saveSettings,
             onSaveProduct = viewModel::saveProduct,
             onSaveWorker = viewModel::saveWorker,
+            onRecordOpeningCotton = { qtyKg, totalCost, date ->
+                viewModel.recordMaterial(
+                    materialKind = com.homegoods.tracker.data.local.entity.MaterialKind.COTTON,
+                    batchNumber = "OPEN-COT",
+                    description = "Opening cotton stock",
+                    qty = qtyKg,
+                    purchaseUnit = "kg",
+                    metersPerKg = null,
+                    totalMetersEstimate = null,
+                    totalCost = totalCost,
+                    supplierId = null,
+                    newSupplierName = null,
+                    paymentMethod = com.homegoods.tracker.data.local.entity.PaymentMethod.CASH,
+                    paidNow = 0.0,
+                    note = "Opening balance from first-run setup",
+                    businessDate = date,
+                    paidFromDrawer = null
+                )
+            },
+            onRecordOpeningCash = { locCode, cash ->
+                viewModel.recordDailyClosing(
+                    locationCode = locCode,
+                    expectedCash = cash,
+                    digitalReceived = 0.0,
+                    countedCash = cash,
+                    handedOverToOwner = true,
+                    note = "Opening cash balance from first-run setup"
+                )
+            },
+            onSaveOpeningParty = viewModel::saveParty,
             onDismiss = { setupDismissed = true }
         )
     }

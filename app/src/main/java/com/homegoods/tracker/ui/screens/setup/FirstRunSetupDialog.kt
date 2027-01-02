@@ -10,20 +10,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.homegoods.tracker.data.local.entity.AppSettingsEntity
+import com.homegoods.tracker.data.local.entity.MaterialKind
+import com.homegoods.tracker.data.local.entity.PartyEntity
+import com.homegoods.tracker.data.local.entity.PartyType
+import com.homegoods.tracker.data.local.entity.PaymentMethod
 import com.homegoods.tracker.data.local.entity.ProductEntity
 import com.homegoods.tracker.data.local.entity.ProductType
 import com.homegoods.tracker.data.local.entity.WorkerEntity
 import com.homegoods.tracker.domain.BusinessSnapshot
+import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.domain.Units
 import com.homegoods.tracker.ui.components.NumberInputField
+import java.time.LocalDate
 
 /**
  * Short first-run setup wizard (Section 7):
- * - Shop names & manager
- * - Cloth kg -> meter defaults
- * - Pillow types confirmation (name, fixed cotton kg, meters/cover, price)
- * - Skip/Finish marks onboardingCompleted = true so it won't nag again.
+ * 1. Shop names & manager
+ * 2. Pillow types (name, fixed cotton kg, meters/cover, price)
+ * 3. Workers & rates
+ * 4. Opening stock with costs, cash, and debts
+ * Skip/Finish marks onboardingCompleted = true so it won't nag again.
  */
 @Composable
 fun FirstRunSetupDialog(
@@ -31,6 +38,9 @@ fun FirstRunSetupDialog(
     onSaveSettings: (AppSettingsEntity) -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
+    onRecordOpeningCotton: (qtyKg: Double, totalCost: Double, businessDate: String) -> Unit = { _, _, _ -> },
+    onRecordOpeningCash: (locationCode: String, countedCash: Double) -> Unit = { _, _ -> },
+    onSaveOpeningParty: (PartyEntity) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val s = snapshot.settings
@@ -72,20 +82,30 @@ fun FirstRunSetupDialog(
         )
     }
 
+    var openingCottonKg by remember { mutableStateOf("") }
+    var openingCottonCost by remember { mutableStateOf("") }
+    var openingShop2Cash by remember { mutableStateOf("") }
+    var openingShop1Cash by remember { mutableStateOf("") }
+    var openingCustomerName by remember { mutableStateOf("") }
+    var openingCustomerAmt by remember { mutableStateOf("") }
+    var openingSupplierName by remember { mutableStateOf("") }
+    var openingSupplierAmt by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
                 Text(
                     when (step) {
-                        0 -> "Welcome • Shop Setup (1/3)"
-                        1 -> "Pillow Types (2/3)"
-                        else -> "Workers & Rates (3/3)"
+                        0 -> "Welcome • Shop Setup (1/4)"
+                        1 -> "Pillow Types (2/4)"
+                        2 -> "Workers & Rates (3/4)"
+                        else -> "Opening Stock, Cash & Debts (4/4)"
                     },
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    "You can change any of these later in Settings.",
+                    "Leave blank if starting from zero. You can edit later.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -95,7 +115,7 @@ fun FirstRunSetupDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -151,7 +171,7 @@ fun FirstRunSetupDialog(
                             }
                         }
                     }
-                    else -> {
+                    2 -> {
                         if (workerDrafts.isEmpty()) {
                             Text(
                                 "No workers added yet. You can add sewing, filling, and shop workers anytime in Money → Staff & Pay.",
@@ -188,14 +208,38 @@ fun FirstRunSetupDialog(
                             }
                         }
                     }
+                    else -> {
+                        Text("Opening cotton stock", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NumberInputField(openingCottonKg, { openingCottonKg = it }, "Cotton kg", Modifier.weight(1f), suffix = "kg")
+                            NumberInputField(openingCottonCost, { openingCottonCost = it }, "Total cost", Modifier.weight(1f), suffix = s.currencySymbol)
+                        }
+                        HorizontalDivider()
+                        Text("Opening cash in drawers", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NumberInputField(openingShop2Cash, { openingShop2Cash = it }, shop2Name, Modifier.weight(1f), suffix = s.currencySymbol)
+                            NumberInputField(openingShop1Cash, { openingShop1Cash = it }, shop1Name, Modifier.weight(1f), suffix = s.currencySymbol)
+                        }
+                        HorizontalDivider()
+                        Text("Opening debts (optional)", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(openingCustomerName, { openingCustomerName = it }, label = { Text("Customer owes") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.2f))
+                            NumberInputField(openingCustomerAmt, { openingCustomerAmt = it }, "Amount", Modifier.weight(1f), suffix = s.currencySymbol)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(openingSupplierName, { openingSupplierName = it }, label = { Text("You owe supplier") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.2f))
+                            NumberInputField(openingSupplierAmt, { openingSupplierAmt = it }, "Amount", Modifier.weight(1f), suffix = s.currencySymbol)
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            if (step < 2) {
+            if (step < 3) {
                 Button(onClick = { step++ }) { Text("Next") }
             } else {
                 Button(onClick = {
+                    val today = LocalDate.now().toString()
                     onSaveSettings(
                         s.copy(
                             businessName = bizName.trim().ifBlank { s.businessName },
@@ -222,6 +266,37 @@ fun FirstRunSetupDialog(
                                 name = d.name.trim().ifBlank { d.worker.name },
                                 ratePerPieceSantim = d.rate.toDoubleOrNull()?.takeIf { it >= 0 }?.let { Units.birrToSantim(it) } ?: d.worker.ratePerPieceSantim,
                                 baseMonthlySalarySantim = d.salary.toDoubleOrNull()?.takeIf { it >= 0 }?.let { Units.birrToSantim(it) } ?: d.worker.baseMonthlySalarySantim
+                            )
+                        )
+                    }
+                    val cKg = openingCottonKg.toDoubleOrNull() ?: 0.0
+                    val cCost = openingCottonCost.toDoubleOrNull() ?: 0.0
+                    if (cKg > 0 && cCost > 0) {
+                        onRecordOpeningCotton(cKg, cCost, today)
+                    }
+                    openingShop2Cash.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+                        onRecordOpeningCash(LocationCodes.SHOP_2, it)
+                    }
+                    openingShop1Cash.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+                        onRecordOpeningCash(LocationCodes.SHOP_1, it)
+                    }
+                    val custAmt = openingCustomerAmt.toDoubleOrNull() ?: 0.0
+                    if (openingCustomerName.isNotBlank() && custAmt > 0) {
+                        onSaveOpeningParty(
+                            PartyEntity(
+                                name = openingCustomerName.trim(),
+                                type = PartyType.CUSTOMER,
+                                openingBalanceSantim = Units.birrToSantim(custAmt)
+                            )
+                        )
+                    }
+                    val suppAmt = openingSupplierAmt.toDoubleOrNull() ?: 0.0
+                    if (openingSupplierName.isNotBlank() && suppAmt > 0) {
+                        onSaveOpeningParty(
+                            PartyEntity(
+                                name = openingSupplierName.trim(),
+                                type = PartyType.SUPPLIER,
+                                openingBalanceSantim = Units.birrToSantim(suppAmt)
                             )
                         )
                     }
