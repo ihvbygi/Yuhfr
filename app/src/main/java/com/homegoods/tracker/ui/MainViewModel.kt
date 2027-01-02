@@ -113,7 +113,8 @@ class MainViewModel @Inject constructor(
         newCustomerName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         if (lines.isEmpty()) return
         viewModelScope.launch {
@@ -127,7 +128,8 @@ class MainViewModel @Inject constructor(
                 paymentMethod = paymentMethod,
                 totalPaidNow = paidNow,
                 recordedByWorkerId = user?.id,
-                note = note
+                note = note,
+                businessDate = businessDate
             )
             val customerLabel = when {
                 customerId != null -> snap.partyById(customerId)?.name

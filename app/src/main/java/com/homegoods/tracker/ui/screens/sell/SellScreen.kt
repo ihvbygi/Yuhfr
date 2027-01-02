@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.homegoods.tracker.data.local.DraftStore
+import com.homegoods.tracker.data.local.DraftStore.Companion.optArrayOrEmpty
+import com.homegoods.tracker.data.local.DraftStore.Companion.optStringOrEmpty
 import com.homegoods.tracker.data.local.entity.*
 import com.homegoods.tracker.data.repository.SaleDraftLine
 import com.homegoods.tracker.domain.BusinessSnapshot
@@ -23,12 +26,15 @@ import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
 import com.homegoods.tracker.ui.theme.BrandColors
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import kotlin.math.abs
 
 @Composable
 fun SellScreen(
     snapshot: BusinessSnapshot,
+    draftStore: DraftStore? = null,
     onRecordSaleBatch: (
         locationCode: String,
         lines: List<SaleDraftLine>,
@@ -36,7 +42,8 @@ fun SellScreen(
         newCustomerName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String
     ) -> Unit,
     onShowReceipt: (SaleEntity) -> Unit,
     onDeleteSale: (Long) -> Unit,
@@ -50,31 +57,103 @@ fun SellScreen(
     ) -> Unit
 ) {
     val cur = snapshot.settings.currencySymbol
+    val initialDraft = remember { draftStore?.loadJson(DraftStore.KEY_SELL) }
 
     // Defaults to Shop 2 (Owner's shop), easily switchable to Shop 1 (Son & Worker) or Storage!
-    var selectedLoc by remember { mutableStateOf(LocationCodes.SHOP_2) }
+    var selectedLoc by remember { mutableStateOf(initialDraft?.optStringOrEmpty("loc")?.ifBlank { LocationCodes.SHOP_2 } ?: LocationCodes.SHOP_2) }
+    var businessDate by remember { mutableStateOf(initialDraft?.optStringOrEmpty("date")?.ifBlank { LocalDate.now().toString() } ?: LocalDate.now().toString()) }
     var linkedProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var selectedBatchId by remember { mutableStateOf<Long?>(null) }
-    var itemDesc by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("Pillow") }
-    var saveToCatalog by remember { mutableStateOf(false) }
-    var qtyText by remember { mutableStateOf("1") }
-    var unitPriceText by remember { mutableStateOf("") }
-    var unitCostOverrideText by remember { mutableStateOf("") }
-    var discountText by remember { mutableStateOf("") }
+    var itemDesc by remember { mutableStateOf(initialDraft?.optStringOrEmpty("itemDesc") ?: "") }
+    var category by remember { mutableStateOf(initialDraft?.optStringOrEmpty("category")?.ifBlank { "Pillow" } ?: "Pillow") }
+    var saveToCatalog by remember { mutableStateOf(initialDraft?.optBoolean("saveToCatalog", false) ?: false) }
+    var qtyText by remember { mutableStateOf(initialDraft?.optStringOrEmpty("qtyText")?.ifBlank { "1" } ?: "1") }
+    var unitPriceText by remember { mutableStateOf(initialDraft?.optStringOrEmpty("unitPriceText") ?: "") }
+    var unitCostOverrideText by remember { mutableStateOf(initialDraft?.optStringOrEmpty("unitCostOverrideText") ?: "") }
+    var discountText by remember { mutableStateOf(initialDraft?.optStringOrEmpty("discountText") ?: "") }
 
-    var cart by remember { mutableStateOf<List<SaleDraftLine>>(emptyList()) }
+    var cart by remember {
+        mutableStateOf<List<SaleDraftLine>>(
+            buildList {
+                val arr = initialDraft?.optArrayOrEmpty("cart") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        SaleDraftLine(
+                            existingProductId = if (o.has("productId") && !o.isNull("productId")) o.getLong("productId") else null,
+                            purchaseBatchId = if (o.has("batchId") && !o.isNull("batchId")) o.getLong("batchId") else null,
+                            itemDescription = o.optString("desc", ""),
+                            category = o.optString("cat", "Pillow"),
+                            saveToCatalog = o.optBoolean("save", false),
+                            qty = o.optDouble("qty", 1.0),
+                            unitPrice = o.optDouble("price", 0.0),
+                            unitCostOverride = if (o.has("cost") && !o.isNull("cost")) o.getDouble("cost") else null,
+                            lineDiscount = o.optDouble("disc", 0.0)
+                        )
+                    )
+                }
+            }
+        )
+    }
 
-    var isCredit by remember { mutableStateOf(false) }
-    var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH) }
+    var isCredit by remember { mutableStateOf(initialDraft?.optBoolean("isCredit", false) ?: false) }
+    var paymentMethod by remember {
+        mutableStateOf(
+            runCatching { PaymentMethod.valueOf(initialDraft?.optStringOrEmpty("payment") ?: "") }
+                .getOrDefault(PaymentMethod.CASH)
+        )
+    }
     val customers = remember(snapshot.parties) { snapshot.parties.filter { it.type == PartyType.CUSTOMER } }
     var selectedCustomer by remember(customers) { mutableStateOf<com.homegoods.tracker.data.local.entity.PartyEntity?>(null) }
-    var newCustomerName by remember { mutableStateOf("") }
-    var paidNowText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var newCustomerName by remember { mutableStateOf(initialDraft?.optStringOrEmpty("newCustomerName") ?: "") }
+    var paidNowText by remember { mutableStateOf(initialDraft?.optStringOrEmpty("paidNowText") ?: "") }
+    var note by remember { mutableStateOf(initialDraft?.optStringOrEmpty("note") ?: "") }
     var showMore by remember { mutableStateOf(false) }
     var showClosingDialog by remember { mutableStateOf(false) }
     var historyFilter by remember { mutableStateOf("") }
+
+    LaunchedEffect(
+        selectedLoc, businessDate, itemDesc, category, saveToCatalog,
+        qtyText, unitPriceText, unitCostOverrideText, discountText,
+        cart, isCredit, paymentMethod, newCustomerName, paidNowText, note
+    ) {
+        if (draftStore == null) return@LaunchedEffect
+        val cartArr = JSONArray().apply {
+            cart.forEach { l ->
+                put(JSONObject().apply {
+                    put("productId", l.existingProductId ?: JSONObject.NULL)
+                    put("batchId", l.purchaseBatchId ?: JSONObject.NULL)
+                    put("desc", l.itemDescription)
+                    put("cat", l.category)
+                    put("save", l.saveToCatalog)
+                    put("qty", l.qty)
+                    put("price", l.unitPrice)
+                    put("cost", l.unitCostOverride ?: JSONObject.NULL)
+                    put("disc", l.lineDiscount)
+                })
+            }
+        }
+        draftStore.saveJson(
+            DraftStore.KEY_SELL,
+            JSONObject().apply {
+                put("loc", selectedLoc)
+                put("date", businessDate)
+                put("itemDesc", itemDesc)
+                put("category", category)
+                put("saveToCatalog", saveToCatalog)
+                put("qtyText", qtyText)
+                put("unitPriceText", unitPriceText)
+                put("unitCostOverrideText", unitCostOverrideText)
+                put("discountText", discountText)
+                put("cart", cartArr)
+                put("isCredit", isCredit)
+                put("payment", paymentMethod.name)
+                put("newCustomerName", newCustomerName)
+                put("paidNowText", paidNowText)
+                put("note", note)
+            }
+        )
+    }
 
     val matchingBatches = remember(linkedProduct, snapshot.costing.productPurchaseBatches) {
         val pid = linkedProduct?.id ?: return@remember emptyList()
@@ -208,6 +287,13 @@ fun SellScreen(
                         }
                     }
                 }
+
+                BusinessDatePickerButton(
+                    businessDate = businessDate,
+                    onDateSelected = { businessDate = it },
+                    labelPrefix = "Sale date",
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(snapshot.products) { p ->
@@ -485,7 +571,8 @@ fun SellScreen(
                             if (isCredit && newCustomerName.isNotBlank()) newCustomerName else null,
                             paymentMethod,
                             if (isCredit) paidNow else grandTotal,
-                            note
+                            note,
+                            businessDate
                         )
                         cart = emptyList()
                         clearItemFields()
@@ -493,9 +580,11 @@ fun SellScreen(
                         newCustomerName = ""
                         selectedCustomer = null
                         note = ""
+                        businessDate = LocalDate.now().toString()
+                        draftStore?.clear(DraftStore.KEY_SELL)
                     },
                     enabled = canSave,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = null)

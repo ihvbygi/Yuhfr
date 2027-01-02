@@ -262,6 +262,7 @@ private fun HomeGoodsRootContent(
             composable(AppRoute.SELL.route) {
                 SellScreen(
                     snapshot = snap,
+                    draftStore = viewModel.draftStore,
                     onRecordSaleBatch = viewModel::recordSaleBatch,
                     onShowReceipt = { sale ->
                         activeSharePreview = "Sale Receipt" to viewModel.buildReceiptForSale(sale)
