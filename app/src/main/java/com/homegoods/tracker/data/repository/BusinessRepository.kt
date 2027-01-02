@@ -6,9 +6,13 @@ import com.homegoods.tracker.data.local.entity.*
 import com.homegoods.tracker.data.local.migration.BackupManager
 import com.homegoods.tracker.data.local.migration.BackupPreview
 import com.homegoods.tracker.data.local.migration.V3Conversion
+import androidx.room.withTransaction
 import com.homegoods.tracker.domain.BusinessEngine
 import com.homegoods.tracker.domain.BusinessSnapshot
+import com.homegoods.tracker.domain.CostingEngine
 import com.homegoods.tracker.domain.LocationCodes
+import com.homegoods.tracker.domain.RecalculationEngine
+import com.homegoods.tracker.domain.RecalculationImpact
 import com.homegoods.tracker.domain.Units
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -296,8 +300,24 @@ class BusinessRepository @Inject constructor(
                 ?: batchUnitCost?.takeIf { it > 0.0 }
                 ?: resolvedProductId?.let { id -> snap.stockRows.firstOrNull { it.product.id == id }?.costUsed?.takeIf { it > 0.0 } }
 
+            val hasStock = if (resolvedProductId != null) {
+                RecalculationEngine.hasStockOnDate(
+                    productId = resolvedProductId,
+                    businessDate = businessDate,
+                    qtyNeeded = line.qty,
+                    purchases = snap.purchases,
+                    productionLogs = snap.productionLogs,
+                    sales = snap.sales,
+                    adjustments = snap.adjustments
+                )
+            } else true
+
             val costSantim = resolvedCostBirr?.let { Units.birrToSantim(it) }
-            val costStatus = if (costSantim != null) V3Conversion.COST_STATUS_SAVED else V3Conversion.COST_STATUS_UNKNOWN
+            val costStatus = when {
+                costSantim == null -> V3Conversion.COST_STATUS_UNKNOWN
+                resolvedProductId != null && !hasStock -> V3Conversion.COST_STATUS_ESTIMATED
+                else -> V3Conversion.COST_STATUS_SAVED
+            }
             val priceSantim = Units.birrToSantim(line.unitPrice)
             val maxDiscount = (line.qty * line.unitPrice).coerceAtLeast(0.0)
             val discountSantim = Units.birrToSantim(line.lineDiscount.coerceIn(0.0, maxDiscount))
@@ -327,6 +347,7 @@ class BusinessRepository @Inject constructor(
             val id = db.saleDao().insert(entity)
             entity.copy(id = id)
         }
+        rebuildBatchAllocations()
         return receiptNo to saved
     }
 
@@ -486,6 +507,7 @@ class BusinessRepository @Inject constructor(
                 note = note.trim()
             )
         )
+        rebuildBatchAllocations()
     }
 
     suspend fun recordProduction(
@@ -502,7 +524,11 @@ class BusinessRepository @Inject constructor(
     ) {
         val worker = db.workerDao().getById(workerId) ?: error("Worker not found")
         val product = db.productDao().getById(productId)
-        val stdGramsPerUnit = product?.cottonGramsPerUnit?.takeIf { it > 0L } ?: 0L
+        val versions = db.recipeVersionDao().forProduct(productId)
+        val activeRecipe = CostingEngine.resolveRecipeForDate(versions, productId, businessDate)
+        val stdGramsPerUnit = activeRecipe?.cottonGramsPerUnit?.takeIf { it > 0L }
+            ?: product?.cottonGramsPerUnit?.takeIf { it > 0L }
+            ?: 0L
         val expectedGrams = if (stdGramsPerUnit > 0L) Units.roundHalfAwayFromZero(pillowsMade * stdGramsPerUnit) else 0L
         val now = System.currentTimeMillis()
         db.productionDao().insert(
@@ -526,6 +552,7 @@ class BusinessRepository @Inject constructor(
                 note = note.trim()
             )
         )
+        rebuildBatchAllocations()
     }
 
     suspend fun recordTransfer(
@@ -801,6 +828,98 @@ class BusinessRepository @Inject constructor(
             is DebtPaymentEntity -> db.debtPaymentDao().update(r)
             is ExpenseEntity -> db.expenseDao().update(r)
             is WorkerPayEntity -> db.workerPayDao().update(r)
+        }
+        rebuildBatchAllocations()
+    }
+
+    suspend fun saveRecipeVersion(version: RecipeVersionEntity): Long = withContext(Dispatchers.IO) {
+        if (version.id == 0L) db.recipeVersionDao().insert(version)
+        else {
+            db.recipeVersionDao().update(version)
+            version.id
+        }
+    }
+
+    /**
+     * Computes FIFO `batch_allocations` and the exact impact on sales/profit without writing to DB.
+     * Use this to show `"This changes N sales, profit X Br"` before the owner confirms.
+     */
+    suspend fun previewRecalculation(
+        preserveSavedCosts: Boolean = true,
+        correctedPurchaseBatchIds: Set<Long> = emptySet(),
+        recalculateSavedSaleIds: Set<Long> = emptySet()
+    ): RecalculationImpact = withContext(Dispatchers.IO) {
+        val products = db.productDao().getAll()
+        val recipeVersions = products.flatMap { db.recipeVersionDao().forProduct(it.id) }
+        RecalculationEngine.recompute(
+            materials = db.materialDao().getAll(),
+            purchases = db.purchaseDao().getAll(),
+            sewingLogs = db.sewingDao().getAll(),
+            productionLogs = db.productionDao().getAll(),
+            sales = db.saleDao().getAll(),
+            products = products,
+            recipeVersions = recipeVersions,
+            adjustments = db.adjustmentDao().getAll(),
+            preserveSavedCosts = preserveSavedCosts,
+            correctedPurchaseBatchIds = correctedPurchaseBatchIds,
+            recalculateSavedSaleIds = recalculateSavedSaleIds
+        )
+    }
+
+    /**
+     * Atomically replaces `batch_allocations` with the fresh FIFO pass and updates any
+     * affected sales, logging a `RECALC` entry in `edit_history`.
+     */
+    suspend fun applyRecalculation(
+        preserveSavedCosts: Boolean = true,
+        correctedPurchaseBatchIds: Set<Long> = emptySet(),
+        recalculateSavedSaleIds: Set<Long> = emptySet()
+    ): RecalculationImpact = withContext(Dispatchers.IO) {
+        val impact = previewRecalculation(
+            preserveSavedCosts = preserveSavedCosts,
+            correctedPurchaseBatchIds = correctedPurchaseBatchIds,
+            recalculateSavedSaleIds = recalculateSavedSaleIds
+        )
+        val salesById = db.saleDao().getAll().associateBy { it.id }
+        db.withTransaction {
+            db.batchAllocationDao().clearAll()
+            if (impact.allocations.isNotEmpty()) {
+                db.batchAllocationDao().insertAll(impact.allocations)
+            }
+            for (change in impact.saleChanges) {
+                val existing = salesById[change.saleId] ?: continue
+                db.saleDao().update(
+                    existing.copy(
+                        unitCostSnapshotSantim = change.newUnitCostSantim,
+                        costStatus = change.newCostStatus,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            if (impact.affectedSalesCount > 0) {
+                db.editHistoryDao().insert(
+                    EditHistoryEntity(
+                        tableName = "sales",
+                        recordId = impact.saleChanges.first().saleId,
+                        action = "RECALC",
+                        summary = impact.summaryMessage()
+                    )
+                )
+            }
+        }
+        impact
+    }
+
+    /**
+     * Rebuilds the persisted `batch_allocations` table without altering protected migrated `SAVED` sale costs.
+     */
+    suspend fun rebuildBatchAllocations() = withContext(Dispatchers.IO) {
+        val impact = previewRecalculation(preserveSavedCosts = true)
+        db.withTransaction {
+            db.batchAllocationDao().clearAll()
+            if (impact.allocations.isNotEmpty()) {
+                db.batchAllocationDao().insertAll(impact.allocations)
+            }
         }
     }
 
