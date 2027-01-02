@@ -8,12 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.homegoods.tracker.data.local.entity.*
@@ -40,12 +40,12 @@ fun MoreHubScreen(
     snapshot: BusinessSnapshot,
     syncStatus: SyncStatus,
     initialSection: MoreSection = MoreSection.HUB,
-    onRecordDebtPayment: (partyId: Long, amount: Double, locationCode: String?, note: String) -> Unit,
+    onRecordDebtPayment: (partyId: Long, amount: Double, paymentMethod: PaymentMethod, locationCode: String?, note: String) -> Unit,
     onSaveParty: (PartyEntity) -> Unit,
-    onRecordWorkerPay: (workerId: Long, payType: WorkerPayType, customAmount: Double?, note: String) -> Unit,
+    onRecordWorkerPay: (workerId: Long, payType: WorkerPayType, customAmount: Double?, paymentMethod: PaymentMethod, note: String) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
     onUpdateWorkerPin: (workerId: Long, newPin: String) -> Unit,
-    onRecordExpense: (category: String, locationCode: String, description: String, amount: Double, paidTo: String) -> Unit,
+    onRecordExpense: (category: String, locationCode: String, description: String, amount: Double, paymentMethod: PaymentMethod, paidTo: String) -> Unit,
     onDeleteExpense: (Long) -> Unit,
     onDeleteWorkerPay: (Long) -> Unit,
     onDeleteDebtPayment: (Long) -> Unit,
@@ -53,6 +53,7 @@ fun MoreHubScreen(
     onSaveSettings: (AppSettingsEntity) -> Unit,
     onLoadSampleData: () -> Unit,
     onExportBackup: () -> Unit,
+    onExportSalesCsv: () -> Unit,
     onCheckSync: () -> Unit
 ) {
     var section by remember(initialSection) { mutableStateOf(initialSection) }
@@ -89,6 +90,7 @@ fun MoreHubScreen(
                 onSaveWorker = onSaveWorker,
                 onLoadSampleData = onLoadSampleData,
                 onExportBackup = onExportBackup,
+                onExportSalesCsv = onExportSalesCsv,
                 onCheckSync = onCheckSync
             )
         }
@@ -101,10 +103,10 @@ private fun HubMenu(snapshot: BusinessSnapshot, cur: String, onOpen: (MoreSectio
     val entries = listOf(
         Triple(MoreSection.DEBTS, Icons.Filled.AccountBalanceWallet, "Customers owe ${MoneyFormatter.birr(dash.customersOweYou, cur)} • Suppliers ${MoneyFormatter.birr(dash.youOweSuppliers, cur)}"),
         Triple(MoreSection.WORKERS, Icons.Filled.Groups, "Still owed: ${MoneyFormatter.birr(dash.stillOwedToWorkers, cur)}"),
-        Triple(MoreSection.EXPENSES, Icons.Filled.ReceiptLong, "Total recorded: ${MoneyFormatter.birr(dash.expensesTotal, cur)}"),
-        Triple(MoreSection.PRODUCTS, Icons.Filled.Category, "${snapshot.products.size} products • prices & low alerts"),
+        Triple(MoreSection.EXPENSES, Icons.AutoMirrored.Filled.ReceiptLong, "Total recorded: ${MoneyFormatter.birr(dash.expensesTotal, cur)}"),
+        Triple(MoreSection.PRODUCTS, Icons.Filled.Category, "${snapshot.products.size} catalog templates • prices & low alerts"),
         Triple(MoreSection.CLOSINGS, Icons.Filled.FactCheck, "${snapshot.dailyClosings.size} shop cash closings"),
-        Triple(MoreSection.SETTINGS, Icons.Filled.Settings, "Locations, PINs, extras, backup & sync")
+        Triple(MoreSection.SETTINGS, Icons.Filled.Settings, "Locations, PINs, receipts, CSV & JSON backup")
     )
 
     LazyColumn(
@@ -115,7 +117,7 @@ private fun HubMenu(snapshot: BusinessSnapshot, cur: String, onOpen: (MoreSectio
         item {
             Text("Business Tools", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Everything from your Home Goods Tracker workbook.",
+                "Manage debts, payroll, expenses, catalog items, and exports.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -143,15 +145,19 @@ private fun HubMenu(snapshot: BusinessSnapshot, cur: String, onOpen: (MoreSectio
 private fun DebtsSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordPayment: (Long, Double, String?, String) -> Unit,
+    onRecordPayment: (Long, Double, PaymentMethod, String?, String) -> Unit,
     onSaveParty: (PartyEntity) -> Unit,
     onDeletePayment: (Long) -> Unit
 ) {
     var filterType by remember { mutableStateOf(PartyType.CUSTOMER) }
+    var search by remember { mutableStateOf("") }
     var showAddParty by remember { mutableStateOf(false) }
     var payParty by remember { mutableStateOf<PartyEntity?>(null) }
 
-    val filtered = snapshot.debtRows.filter { it.party.type == filterType }
+    val filtered = snapshot.debtRows.filter {
+        it.party.type == filterType &&
+            (search.isBlank() || it.party.name.contains(search, ignoreCase = true) || it.party.phone.contains(search))
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -175,6 +181,9 @@ private fun DebtsSection(
             }
         }
         item {
+            SearchBarField(search, { search = it }, "Search by name or phone...")
+        }
+        item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
                     SegmentedButton(filterType == PartyType.CUSTOMER, { filterType = PartyType.CUSTOMER }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Customers") }
@@ -190,6 +199,9 @@ private fun DebtsSection(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(row.party.name, style = MaterialTheme.typography.titleMedium)
+                        if (row.party.phone.isNotBlank()) {
+                            Text(row.party.phone, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
                         Text(
                             "Opening ${MoneyFormatter.birr(row.party.openingBalance, cur)} + Credit ${MoneyFormatter.birr(row.creditAdded, cur)} − Paid ${MoneyFormatter.birr(row.payments, cur)}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -217,7 +229,7 @@ private fun DebtsSection(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(name, style = MaterialTheme.typography.titleMedium)
-                        Text("${formatShortDate(p.dateEpochMillis)} • ${p.note.ifBlank { "Payment" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${p.paymentMethod.displayName} • ${formatShortDate(p.dateEpochMillis)} • ${p.note.ifBlank { "Payment" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(p.amount, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                     IconButton(onClick = { onDeletePayment(p.id) }) {
@@ -257,6 +269,7 @@ private fun DebtsSection(
 
     payParty?.let { party ->
         var amountText by remember { mutableStateOf("") }
+        var method by remember { mutableStateOf(PaymentMethod.CASH) }
         var note by remember { mutableStateOf("") }
         var loc by remember { mutableStateOf(LocationCodes.SHOP_1) }
         AlertDialog(
@@ -265,6 +278,7 @@ private fun DebtsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberInputField(amountText, { amountText = it }, "Amount", suffix = cur)
+                    PaymentMethodSelector(method, { method = it })
                     if (party.type == PartyType.CUSTOMER) {
                         DropdownPickerField("Received at", snapshot.locationName(loc), LocationCodes.STOCK_LOCATIONS, { snapshot.locationName(it) }, { loc = it })
                     }
@@ -275,7 +289,7 @@ private fun DebtsSection(
                 Button(
                     enabled = (amountText.toDoubleOrNull() ?: 0.0) > 0,
                     onClick = {
-                        onRecordPayment(party.id, amountText.toDoubleOrNull() ?: 0.0, if (party.type == PartyType.CUSTOMER) loc else null, note)
+                        onRecordPayment(party.id, amountText.toDoubleOrNull() ?: 0.0, method, if (party.type == PartyType.CUSTOMER) loc else null, note)
                         payParty = null
                     }
                 ) { Text("Save") }
@@ -289,7 +303,7 @@ private fun DebtsSection(
 private fun WorkersSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordPay: (Long, WorkerPayType, Double?, String) -> Unit,
+    onRecordPay: (Long, WorkerPayType, Double?, PaymentMethod, String) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
     onDeletePay: (Long) -> Unit
 ) {
@@ -364,7 +378,7 @@ private fun WorkersSection(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("$wName • ${wp.payType.displayName}", style = MaterialTheme.typography.titleMedium)
-                        Text("${formatShortDate(wp.dateEpochMillis)} • ${wp.note}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${wp.paymentMethod.displayName} • ${formatShortDate(wp.dateEpochMillis)} • ${wp.note}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(wp.amountPaid, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                     IconButton(onClick = { onDeletePay(wp.id) }) {
@@ -377,6 +391,7 @@ private fun WorkersSection(
 
     payWorker?.let { w ->
         var type by remember { mutableStateOf(if (w.role == UserRole.SHOP) WorkerPayType.DAILY_EXTRA else WorkerPayType.PIECE_PAY) }
+        var method by remember { mutableStateOf(PaymentMethod.CASH) }
         var amountText by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
         AlertDialog(
@@ -385,6 +400,7 @@ private fun WorkersSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     DropdownPickerField("Payment type", type.displayName, WorkerPayType.entries, { it.displayName }, { type = it })
+                    PaymentMethodSelector(method, { method = it })
                     val stdHint = when (type) {
                         WorkerPayType.DAILY_EXTRA -> "Leave blank for standard ${MoneyFormatter.birr(snapshot.settings.dailyExtraBirr, cur)}"
                         WorkerPayType.MONTHLY_EXTRA -> "Leave blank for standard ${MoneyFormatter.birr(snapshot.settings.monthlyExtraBirr, cur)}"
@@ -399,7 +415,7 @@ private fun WorkersSection(
                 val custom = amountText.toDoubleOrNull()
                 val canSave = custom != null && custom > 0 || type == WorkerPayType.DAILY_EXTRA || type == WorkerPayType.MONTHLY_EXTRA || type == WorkerPayType.SALARY
                 Button(enabled = canSave, onClick = {
-                    onRecordPay(w.id, type, custom, note)
+                    onRecordPay(w.id, type, custom, method, note)
                     payWorker = null
                 }) { Text("Save") }
             },
@@ -428,13 +444,14 @@ private fun WorkersSection(
 private fun ExpensesSection(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordExpense: (String, String, String, Double, String) -> Unit,
+    onRecordExpense: (String, String, String, Double, PaymentMethod, String) -> Unit,
     onDeleteExpense: (Long) -> Unit
 ) {
     var category by remember { mutableStateOf(Categories.EXPENSE_CATEGORIES.first()) }
     var loc by remember { mutableStateOf(LocationCodes.SHOP_1) }
     var desc by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var paidTo by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -454,10 +471,11 @@ private fun ExpensesSection(
                     NumberInputField(amountText, { amountText = it }, "Amount", Modifier.weight(1f), suffix = cur)
                     OutlinedTextField(paidTo, { paidTo = it }, label = { Text("Paid to") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
                 }
+                PaymentMethodSelector(method, { method = it })
                 Button(
                     onClick = {
                         val amt = amountText.toDoubleOrNull() ?: return@Button
-                        onRecordExpense(category, loc, desc.ifBlank { category }, amt, paidTo)
+                        onRecordExpense(category, loc, desc.ifBlank { category }, amt, method, paidTo)
                         desc = ""
                         amountText = ""
                         paidTo = ""
@@ -474,7 +492,7 @@ private fun ExpensesSection(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${e.category} • ${e.description}", style = MaterialTheme.typography.titleMedium)
-                        Text("${snapshot.locationName(e.locationCode)} • ${formatShortDate(e.dateEpochMillis)}" + if (e.paidTo.isNotBlank()) " • ${e.paidTo}" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${snapshot.locationName(e.locationCode)} • ${e.paymentMethod.displayName} • ${formatShortDate(e.dateEpochMillis)}" + if (e.paidTo.isNotBlank()) " • ${e.paidTo}" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(MoneyFormatter.birr(e.amount, cur), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                     IconButton(onClick = { onDeleteExpense(e.id) }) {
@@ -508,7 +526,7 @@ private fun ProductsCatalogSection(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Add New Product")
+                Text("Add New Catalog Product")
             }
         }
         items(snapshot.stockRows, key = { it.product.id }) { row ->
@@ -516,7 +534,10 @@ private fun ProductsCatalogSection(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(row.product.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${row.product.category} • ${row.product.type.name} • Low alert ≤ ${row.product.lowStockLevel?.let { MoneyFormatter.qty(it) } ?: "-"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (row.product.description.isNotBlank()) {
+                            Text(row.product.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("${row.product.category} • ${row.product.type.name} • Low alert ≤ ${row.product.lowStockLevel?.let { MoneyFormatter.qty(it) } ?: "-"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(MoneyFormatter.birr(row.product.sellingPrice, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
@@ -530,6 +551,7 @@ private fun ProductsCatalogSection(
     if (addingNew || editing != null) {
         val p = editing
         var name by remember(p?.id) { mutableStateOf(p?.name ?: "") }
+        var desc by remember(p?.id) { mutableStateOf(p?.description ?: "") }
         var cat by remember(p?.id) { mutableStateOf(p?.category ?: "Pillow") }
         var type by remember(p?.id) { mutableStateOf(p?.type ?: ProductType.BOUGHT) }
         var price by remember(p?.id) { mutableStateOf(p?.sellingPrice?.let { MoneyFormatter.qty(it).replace(",", "") } ?: "") }
@@ -542,6 +564,7 @@ private fun ProductsCatalogSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(desc, { desc = it }, label = { Text("Description (size, fabric, notes)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                     DropdownPickerField("Category", cat, Categories.PRODUCT_CATEGORIES, { it }, { cat = it })
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(type == ProductType.BOUGHT, { type = ProductType.BOUGHT }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Bought") }
@@ -558,6 +581,7 @@ private fun ProductsCatalogSection(
                     onClick = {
                         val entity = (p ?: ProductEntity(name = name.trim(), category = cat, type = type, sellingPrice = price.toDoubleOrNull() ?: 0.0)).copy(
                             name = name.trim(),
+                            description = desc.trim(),
                             category = cat,
                             type = type,
                             sellingPrice = price.toDoubleOrNull() ?: 0.0,
@@ -599,8 +623,9 @@ private fun ClosingsAuditSection(snapshot: BusinessSnapshot, cur: String) {
                             backgroundColor = if (kotlin.math.abs(c.variance) < 0.5) BrandColors.ProfitGreenBg else BrandColors.AlertRedBg
                         )
                     }
-                    MetricRow("Expected", MoneyFormatter.birr(c.expectedCash, cur))
-                    MetricRow("Counted", MoneyFormatter.birr(c.countedCash, cur))
+                    MetricRow("Expected drawer cash", MoneyFormatter.birr(c.expectedCash, cur))
+                    MetricRow("Digital (Telebirr/Bank)", MoneyFormatter.birr(c.digitalReceived, cur), BrandColors.TelebirrBlue)
+                    MetricRow("Counted cash", MoneyFormatter.birr(c.countedCash, cur))
                     if (c.note.isNotBlank()) Text(c.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -617,10 +642,13 @@ private fun SettingsSection(
     onSaveWorker: (WorkerEntity) -> Unit,
     onLoadSampleData: () -> Unit,
     onExportBackup: () -> Unit,
+    onExportSalesCsv: () -> Unit,
     onCheckSync: () -> Unit
 ) {
     val s = snapshot.settings
     var bizName by remember(s) { mutableStateOf(s.businessName) }
+    var bizPhone by remember(s) { mutableStateOf(s.businessPhone) }
+    var receiptFooter by remember(s) { mutableStateOf(s.receiptFooter) }
     var storageName by remember(s) { mutableStateOf(s.storageName) }
     var shop1Name by remember(s) { mutableStateOf(s.shop1Name) }
     var shop2Name by remember(s) { mutableStateOf(s.shop2Name) }
@@ -637,8 +665,10 @@ private fun SettingsSection(
     ) {
         item {
             SectionCard {
-                SectionHeader("Business & locations")
+                SectionHeader("Business, locations & receipt")
                 OutlinedTextField(bizName, { bizName = it }, label = { Text("Business name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(bizPhone, { bizPhone = it }, label = { Text("Shop phone on receipt (optional)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(receiptFooter, { receiptFooter = it }, label = { Text("Receipt footer message") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(storageName, { storageName = it }, label = { Text("Storage name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(shop1Name, { shop1Name = it }, label = { Text("Shop 1 name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
@@ -653,6 +683,8 @@ private fun SettingsSection(
                         onSaveSettings(
                             s.copy(
                                 businessName = bizName.ifBlank { s.businessName },
+                                businessPhone = bizPhone.trim(),
+                                receiptFooter = receiptFooter.ifBlank { s.receiptFooter },
                                 storageName = storageName.ifBlank { s.storageName },
                                 shop1Name = shop1Name.ifBlank { s.shop1Name },
                                 shop2Name = shop2Name.ifBlank { s.shop2Name },
@@ -694,19 +726,24 @@ private fun SettingsSection(
         }
         item {
             SectionCard {
-                SectionHeader("Offline backup & future sync")
+                SectionHeader("Exports, backup & future sync")
                 Text(syncStatus.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onExportSalesCsv, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Filled.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sales CSV")
+                    }
                     OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Export JSON")
+                        Text("JSON Backup")
                     }
-                    FilledTonalButton(onClick = onCheckSync, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Filled.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sync Status")
-                    }
+                }
+                FilledTonalButton(onClick = onCheckSync, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Check Sync Readiness")
                 }
                 TextButton(onClick = onLoadSampleData, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text("Load Workbook Sample Transactions")

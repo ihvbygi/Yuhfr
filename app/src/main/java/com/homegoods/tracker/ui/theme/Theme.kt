@@ -13,24 +13,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object BrandColors {
-    val TealPrimary = Color(0xFF165B5B)
+    val TealPrimary = Color(0xFF145959)
+    val TealDeep = Color(0xFF0B3A3B)
+    val TealSoft = Color(0xFF1E7574)
     val TealDark = Color(0xFF0E3E3E)
-    val TealContainer = Color(0xFFD5E9E8)
-    val Terracotta = Color(0xFFC6703B)
-    val TerracottaContainer = Color(0xFFF6E0D2)
-    val LinenBg = Color(0xFFF8F6F2)
-    val SurfaceCard = Color(0xFFFFFFFF)
-    val SurfaceSubtle = Color(0xFFF2EFE9)
-    val Hairline = Color(0xFFE5DFD5)
-    val Ink = Color(0xFF1D2424)
-    val InkMuted = Color(0xFF5E6A6A)
+    val TealContainer = Color(0xFFD6ECEB)
 
-    val ProfitGreen = Color(0xFF1B7A4A)
-    val ProfitGreenBg = Color(0xFFE6F4EC)
-    val WarnAmber = Color(0xFFB46900)
-    val WarnAmberBg = Color(0xFFFFF4DC)
+    val Terracotta = Color(0xFFC86D38)
+    val TerracottaContainer = Color(0xFFF8E2D4)
+    val GoldAccent = Color(0xFFD89B3C)
+
+    val LinenBg = Color(0xFFF6F4EE)
+    val SurfaceCard = Color(0xFFFFFFFF)
+    val SurfaceSubtle = Color(0xFFEFECE4)
+    val Hairline = Color(0xFFE3DDD1)
+    val Ink = Color(0xFF1B2323)
+    val InkMuted = Color(0xFF5D6A6A)
+
+    val ProfitGreen = Color(0xFF157A4A)
+    val ProfitGreenBg = Color(0xFFE3F5EC)
+    val WarnAmber = Color(0xFFB36500)
+    val WarnAmberBg = Color(0xFFFFF3DA)
     val AlertRed = Color(0xFFB42318)
     val AlertRedBg = Color(0xFFFDECEC)
+    val TelebirrBlue = Color(0xFF0E6BA8)
+    val TelebirrBg = Color(0xFFE6F2FA)
 }
 
 private val LightColorScheme = lightColorScheme(
@@ -64,13 +71,13 @@ private val DarkColorScheme = darkColorScheme(
     onSecondary = Color(0xFF472108),
     secondaryContainer = Color(0xFF633213),
     onSecondaryContainer = Color(0xFFFFDCC7),
-    background = Color(0xFF111616),
+    background = Color(0xFF101515),
     onBackground = Color(0xFFE8ECEB),
-    surface = Color(0xFF1A2121),
+    surface = Color(0xFF192020),
     onSurface = Color(0xFFE8ECEB),
-    surfaceVariant = Color(0xFF232B2B),
+    surfaceVariant = Color(0xFF222A2A),
     onSurfaceVariant = Color(0xFFAAB4B4),
-    outline = Color(0xFF333D3D),
+    outline = Color(0xFF313B3B),
     error = Color(0xFFF97066),
     onError = Color(0xFF55110C),
     errorContainer = Color(0xFF5C1E1A),
@@ -90,7 +97,7 @@ private val AppTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp
+        letterSpacing = (-0.25).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,

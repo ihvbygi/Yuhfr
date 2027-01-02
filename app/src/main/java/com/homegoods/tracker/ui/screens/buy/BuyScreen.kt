@@ -13,10 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.homegoods.tracker.data.local.entity.MaterialKind
-import com.homegoods.tracker.data.local.entity.PartyType
-import com.homegoods.tracker.data.local.entity.ProductType
+import com.homegoods.tracker.data.local.entity.*
 import com.homegoods.tracker.domain.BusinessSnapshot
+import com.homegoods.tracker.domain.Categories
 import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
@@ -25,8 +24,31 @@ import com.homegoods.tracker.ui.theme.BrandColors
 @Composable
 fun BuyScreen(
     snapshot: BusinessSnapshot,
-    onRecordPurchase: (productId: Long, qty: Double, totalCost: Double, receivedAt: String, supplierId: Long?, paidNow: Double, note: String) -> Unit,
-    onRecordMaterial: (kind: MaterialKind, qty: Double, totalCost: Double, supplierId: Long?, paidNow: Double, note: String) -> Unit,
+    onRecordPurchase: (
+        productId: Long?,
+        itemDescription: String,
+        saveToCatalog: Boolean,
+        category: String,
+        qty: Double,
+        totalCost: Double,
+        receivedAt: String,
+        supplierId: Long?,
+        newSupplierName: String?,
+        paymentMethod: PaymentMethod,
+        paidNow: Double,
+        note: String
+    ) -> Unit,
+    onRecordMaterial: (
+        kind: MaterialKind,
+        description: String,
+        qty: Double,
+        totalCost: Double,
+        supplierId: Long?,
+        newSupplierName: String?,
+        paymentMethod: PaymentMethod,
+        paidNow: Double,
+        note: String
+    ) -> Unit,
     onDeletePurchase: (Long) -> Unit,
     onDeleteMaterial: (Long) -> Unit
 ) {
@@ -52,18 +74,38 @@ fun BuyScreen(
 private fun BuyProductsTab(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordPurchase: (productId: Long, qty: Double, totalCost: Double, receivedAt: String, supplierId: Long?, paidNow: Double, note: String) -> Unit
+    onRecordPurchase: (
+        productId: Long?,
+        itemDescription: String,
+        saveToCatalog: Boolean,
+        category: String,
+        qty: Double,
+        totalCost: Double,
+        receivedAt: String,
+        supplierId: Long?,
+        newSupplierName: String?,
+        paymentMethod: PaymentMethod,
+        paidNow: Double,
+        note: String
+    ) -> Unit
 ) {
     val boughtProducts = remember(snapshot.products) {
         snapshot.products.filter { it.type == ProductType.BOUGHT }.ifEmpty { snapshot.products }
     }
     val suppliers = remember(snapshot.parties) { snapshot.parties.filter { it.type == PartyType.SUPPLIER } }
 
-    var selectedProduct by remember(boughtProducts) { mutableStateOf(boughtProducts.firstOrNull()) }
+    var selectedProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var itemDescription by remember { mutableStateOf("") }
+    var customCategory by remember { mutableStateOf("Other") }
+    var saveToCatalog by remember { mutableStateOf(false) }
+
     var qtyText by remember { mutableStateOf("") }
     var totalCostText by remember { mutableStateOf("") }
     var receivedAt by remember { mutableStateOf(LocationCodes.STORAGE) }
+    var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH) }
     var selectedSupplier by remember(suppliers) { mutableStateOf(suppliers.firstOrNull()) }
+    var useNewSupplier by remember { mutableStateOf(false) }
+    var newSupplierName by remember { mutableStateOf("") }
     var paidNowText by remember { mutableStateOf("") }
     var onCredit by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
@@ -81,14 +123,39 @@ private fun BuyProductsTab(
     ) {
         item {
             SectionCard {
-                Text("Buy products to resell", style = MaterialTheme.typography.titleMedium)
-                DropdownPickerField(
-                    label = "Product bought",
-                    selectedText = selectedProduct?.name ?: "Select",
-                    items = boughtProducts,
-                    itemLabel = { it.name },
-                    onSelected = { selectedProduct = it }
+                Text("Buy goods to resell (free text or catalog)", style = MaterialTheme.typography.titleMedium)
+                GoodsDescriptorBox(
+                    products = boughtProducts,
+                    selectedProduct = selectedProduct,
+                    descriptionText = itemDescription,
+                    onSelectProduct = {
+                        selectedProduct = it
+                        if (it != null) saveToCatalog = false
+                    },
+                    onDescriptionChange = { itemDescription = it },
+                    descriptionLabel = "Describe goods bought (e.g. Heavy wool blanket)"
                 )
+                if (selectedProduct == null) {
+                    DropdownPickerField(
+                        label = "Category",
+                        selectedText = customCategory,
+                        items = Categories.PRODUCT_CATEGORIES,
+                        itemLabel = { it },
+                        onSelected = { customCategory = it }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Add this item to Products catalog",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(checked = saveToCatalog, onCheckedChange = { saveToCatalog = it })
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberInputField(qtyText, { qtyText = it }, "Qty", Modifier.weight(1f))
                     NumberInputField(totalCostText, { totalCostText = it }, "Total cost", Modifier.weight(1f), suffix = cur)
@@ -103,11 +170,34 @@ private fun BuyProductsTab(
                     itemLabel = { snapshot.locationName(it) },
                     onSelected = { receivedAt = it }
                 )
+
+                Text("Payment channel", style = MaterialTheme.typography.labelLarge)
+                PaymentMethodSelector(paymentMethod, { paymentMethod = it })
+
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(!onCredit, { onCredit = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Paid in Full") }
                     SegmentedButton(onCredit, { onCredit = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Supplier Credit") }
                 }
-                if (suppliers.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (useNewSupplier) "New supplier" else "Supplier", style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = { useNewSupplier = !useNewSupplier }) {
+                        Text(if (useNewSupplier) "Pick existing" else "+ New supplier")
+                    }
+                }
+                if (useNewSupplier || suppliers.isEmpty()) {
+                    OutlinedTextField(
+                        value = newSupplierName,
+                        onValueChange = { newSupplierName = it },
+                        label = { Text("Supplier name (optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
                     DropdownPickerField(
                         label = "Supplier",
                         selectedText = selectedSupplier?.name ?: "Optional",
@@ -136,14 +226,28 @@ private fun BuyProductsTab(
                 )
                 Button(
                     onClick = {
-                        val p = selectedProduct ?: return@Button
-                        onRecordPurchase(p.id, qty, totalCost, receivedAt, selectedSupplier?.id, paidNow, note)
+                        onRecordPurchase(
+                            selectedProduct?.id,
+                            itemDescription,
+                            saveToCatalog,
+                            customCategory,
+                            qty,
+                            totalCost,
+                            receivedAt,
+                            if (!useNewSupplier) selectedSupplier?.id else null,
+                            if (useNewSupplier || suppliers.isEmpty()) newSupplierName else null,
+                            paymentMethod,
+                            paidNow,
+                            note
+                        )
                         qtyText = ""
                         totalCostText = ""
+                        itemDescription = ""
                         paidNowText = ""
+                        newSupplierName = ""
                         note = ""
                     },
-                    enabled = selectedProduct != null && qty > 0 && totalCost > 0,
+                    enabled = (selectedProduct != null || itemDescription.isNotBlank()) && qty > 0 && totalCost > 0,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
@@ -160,13 +264,27 @@ private fun BuyProductsTab(
 private fun BuyMaterialsTab(
     snapshot: BusinessSnapshot,
     cur: String,
-    onRecordMaterial: (kind: MaterialKind, qty: Double, totalCost: Double, supplierId: Long?, paidNow: Double, note: String) -> Unit
+    onRecordMaterial: (
+        kind: MaterialKind,
+        description: String,
+        qty: Double,
+        totalCost: Double,
+        supplierId: Long?,
+        newSupplierName: String?,
+        paymentMethod: PaymentMethod,
+        paidNow: Double,
+        note: String
+    ) -> Unit
 ) {
     val suppliers = remember(snapshot.parties) { snapshot.parties.filter { it.type == PartyType.SUPPLIER } }
     var kind by remember { mutableStateOf(MaterialKind.CLOTH) }
+    var description by remember { mutableStateOf("") }
     var qtyText by remember { mutableStateOf("") }
     var totalCostText by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH) }
     var selectedSupplier by remember(suppliers) { mutableStateOf(suppliers.firstOrNull()) }
+    var useNewSupplier by remember { mutableStateOf(false) }
+    var newSupplierName by remember { mutableStateOf("") }
     var onCredit by remember { mutableStateOf(false) }
     var paidNowText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -198,6 +316,15 @@ private fun BuyMaterialsTab(
                     SegmentedButton(kind == MaterialKind.CLOTH, { kind = MaterialKind.CLOTH }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Cloth (m)") }
                     SegmentedButton(kind == MaterialKind.COTTON, { kind = MaterialKind.COTTON }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Cotton (kg)") }
                 }
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Material description (optional)") },
+                    placeholder = { Text(if (kind == MaterialKind.CLOTH) "e.g. Striped cotton roll 2m wide" else "e.g. Clean white carded cotton") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberInputField(qtyText, { qtyText = it }, "Qty (${kind.unit})", Modifier.weight(1f))
                     NumberInputField(totalCostText, { totalCostText = it }, "Total cost", Modifier.weight(1f), suffix = cur)
@@ -205,11 +332,31 @@ private fun BuyMaterialsTab(
                 if (qty > 0 && totalCost > 0) {
                     MetricRow("Cost per ${kind.unit}", MoneyFormatter.birr(unitCost, cur), BrandColors.TealPrimary)
                 }
+                PaymentMethodSelector(paymentMethod, { paymentMethod = it })
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(!onCredit, { onCredit = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Paid in Full") }
                     SegmentedButton(onCredit, { onCredit = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Supplier Credit") }
                 }
-                if (suppliers.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (useNewSupplier) "New supplier" else "Supplier", style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = { useNewSupplier = !useNewSupplier }) {
+                        Text(if (useNewSupplier) "Pick existing" else "+ New supplier")
+                    }
+                }
+                if (useNewSupplier || suppliers.isEmpty()) {
+                    OutlinedTextField(
+                        value = newSupplierName,
+                        onValueChange = { newSupplierName = it },
+                        label = { Text("Supplier name (optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
                     DropdownPickerField(
                         label = "Supplier",
                         selectedText = selectedSupplier?.name ?: "Optional",
@@ -238,10 +385,22 @@ private fun BuyMaterialsTab(
                 )
                 Button(
                     onClick = {
-                        onRecordMaterial(kind, qty, totalCost, selectedSupplier?.id, paidNow, note)
+                        onRecordMaterial(
+                            kind,
+                            description,
+                            qty,
+                            totalCost,
+                            if (!useNewSupplier) selectedSupplier?.id else null,
+                            if (useNewSupplier || suppliers.isEmpty()) newSupplierName else null,
+                            paymentMethod,
+                            paidNow,
+                            note
+                        )
+                        description = ""
                         qtyText = ""
                         totalCostText = ""
                         paidNowText = ""
+                        newSupplierName = ""
                         note = ""
                     },
                     enabled = qty > 0 && totalCost > 0,
@@ -269,17 +428,17 @@ private fun BuyHistoryTab(
     ) {
         item { SectionHeader("Products bought (${snapshot.purchases.size})") }
         if (snapshot.purchases.isEmpty()) {
-            item { EmptyHint("No product purchases", "Recorded mattresses, pillows, and covers will appear here.") }
+            item { EmptyHint("No product purchases", "Recorded mattresses, pillows, and custom goods will appear here.") }
         } else {
             items(snapshot.purchases.take(20), key = { "p_${it.id}" }) { p ->
-                val prodName = snapshot.productById(p.productId)?.name ?: "Product"
+                val itemName = snapshot.displayItemName(p.productId, p.itemDescription)
                 val owed = (p.totalCost - p.paidNow).coerceAtLeast(0.0)
                 SectionCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("$prodName x ${MoneyFormatter.qty(p.qty)}", style = MaterialTheme.typography.titleMedium)
+                            Text("$itemName x ${MoneyFormatter.qty(p.qty)}", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${snapshot.locationName(p.receivedAtLocationCode)} • ${formatShortDate(p.dateEpochMillis)} • ${p.supplierId?.let { snapshot.partyById(it)?.name } ?: "No supplier"}",
+                                "${snapshot.locationName(p.receivedAtLocationCode)} • ${p.paymentMethod.displayName} • ${formatShortDate(p.dateEpochMillis)} • ${p.supplierId?.let { snapshot.partyById(it)?.name } ?: "No supplier"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -304,9 +463,13 @@ private fun BuyHistoryTab(
                 SectionCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${m.materialKind.displayName} • ${MoneyFormatter.qty(m.qty)} ${m.materialKind.unit}", style = MaterialTheme.typography.titleMedium)
+                            val title = buildString {
+                                append("${m.materialKind.displayName} • ${MoneyFormatter.qty(m.qty)} ${m.materialKind.unit}")
+                                if (m.description.isNotBlank()) append(" (${m.description})")
+                            }
+                            Text(title, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${formatShortDate(m.dateEpochMillis)} • ${m.supplierId?.let { snapshot.partyById(it)?.name } ?: "No supplier"}",
+                                "${m.paymentMethod.displayName} • ${formatShortDate(m.dateEpochMillis)} • ${m.supplierId?.let { snapshot.partyById(it)?.name } ?: "No supplier"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

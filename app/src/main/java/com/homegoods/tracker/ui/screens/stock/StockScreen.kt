@@ -5,7 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,9 +26,9 @@ import com.homegoods.tracker.ui.theme.BrandColors
 fun StockScreen(
     snapshot: BusinessSnapshot,
     currentUser: WorkerEntity,
-    onRecordTransfer: (productId: Long, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
     onDeleteTransfer: (Long) -> Unit,
-    onRecordAdjustment: (locationCode: String, productId: Long, qtyChange: Double, reason: String) -> Unit,
+    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String) -> Unit,
     onUpdateTargets: (product: ProductEntity, shop1Target: Double?, shop2Target: Double?) -> Unit
 ) {
     val isOwner = currentUser.role == UserRole.OWNER
@@ -63,11 +64,47 @@ private fun StockLevelsTab(
     isOwner: Boolean,
     cur: String
 ) {
+    var search by remember { mutableStateOf("") }
+    var onlyLow by remember { mutableStateOf(false) }
+
+    val filtered = remember(snapshot.stockRows, search, onlyLow) {
+        snapshot.stockRows.filter { row ->
+            val matchQ = search.isBlank() ||
+                row.product.name.contains(search, ignoreCase = true) ||
+                row.product.category.contains(search, ignoreCase = true) ||
+                row.product.description.contains(search, ignoreCase = true)
+            val matchLow = !onlyLow || row.isLow
+            matchQ && matchLow
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchBarField(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Filter stock by product or category..."
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = onlyLow,
+                        onClick = { onlyLow = !onlyLow },
+                        label = { Text("Low stock only (${snapshot.stockRows.count { it.isLow }})") },
+                        shape = RoundedCornerShape(50)
+                    )
+                    Text("${filtered.size} items", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         item {
             SectionCard(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -78,7 +115,7 @@ private fun StockLevelsTab(
                 }
             }
         }
-        items(snapshot.stockRows, key = { it.product.id }) { row ->
+        items(filtered, key = { it.product.id }) { row ->
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -88,7 +125,8 @@ private fun StockLevelsTab(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(row.product.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${row.product.category} • ${row.product.type.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                            "${row.product.category} • ${row.product.type.name.lowercase().replaceFirstChar { it.uppercase() }}" +
+                                if (row.product.description.isNotBlank()) " • ${row.product.description}" else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -141,10 +179,11 @@ private fun StockLocNumber(label: String, qty: Double, modifier: Modifier = Modi
 @Composable
 private fun TransferTab(
     snapshot: BusinessSnapshot,
-    onRecordTransfer: (productId: Long, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
     onDeleteTransfer: (Long) -> Unit
 ) {
-    var selectedProduct by remember(snapshot.products) { mutableStateOf(snapshot.products.firstOrNull()) }
+    var selectedProduct by remember { mutableStateOf<ProductEntity?>(snapshot.products.firstOrNull()) }
+    var itemDescription by remember { mutableStateOf("") }
     var fromLoc by remember { mutableStateOf(LocationCodes.STORAGE) }
     var toLoc by remember { mutableStateOf(LocationCodes.SHOP_1) }
     var qtyText by remember { mutableStateOf("") }
@@ -153,9 +192,9 @@ private fun TransferTab(
     val qty = qtyText.toDoubleOrNull() ?: 0.0
     val availAtFrom = selectedProduct?.let { p ->
         snapshot.stockRows.firstOrNull { it.product.id == p.id }?.stockAt(fromLoc)
-    } ?: 0.0
+    }
     val sameLocation = fromLoc == toLoc
-    val notEnough = qty > 0 && qty > availAtFrom
+    val notEnough = availAtFrom != null && qty > 0 && qty > availAtFrom
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -165,16 +204,21 @@ private fun TransferTab(
         item {
             SectionCard {
                 Text("Move stock between locations", style = MaterialTheme.typography.titleMedium)
-                DropdownPickerField(
-                    label = "Product",
-                    selectedText = selectedProduct?.name ?: "Select",
-                    items = snapshot.products,
-                    itemLabel = { it.name },
-                    onSelected = { selectedProduct = it }
+                GoodsDescriptorBox(
+                    products = snapshot.products,
+                    selectedProduct = selectedProduct,
+                    descriptionText = itemDescription,
+                    onSelectProduct = { selectedProduct = it },
+                    onDescriptionChange = { itemDescription = it },
+                    descriptionLabel = "Item / custom goods description",
+                    stockHintForProduct = { p ->
+                        val av = snapshot.stockRows.firstOrNull { it.product.id == p.id }?.stockAt(fromLoc) ?: 0.0
+                        MoneyFormatter.qty(av)
+                    }
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DropdownPickerField(
-                        label = "From (${MoneyFormatter.qty(availAtFrom)})",
+                        label = if (availAtFrom != null) "From (${MoneyFormatter.qty(availAtFrom)})" else "From",
                         selectedText = snapshot.locationName(fromLoc),
                         items = LocationCodes.STOCK_LOCATIONS,
                         itemLabel = { snapshot.locationName(it) },
@@ -194,7 +238,7 @@ private fun TransferTab(
                     value = qtyText,
                     onValueChange = { qtyText = it },
                     label = "Quantity to move",
-                    supportingText = "Available at ${snapshot.locationName(fromLoc)}: ${MoneyFormatter.qty(availAtFrom)}"
+                    supportingText = availAtFrom?.let { "Available at ${snapshot.locationName(fromLoc)}: ${MoneyFormatter.qty(it)}" }
                 )
                 OutlinedTextField(
                     value = note,
@@ -205,16 +249,17 @@ private fun TransferTab(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (sameLocation) WarningBanner("FROM and TO locations cannot be the same.", isError = true)
-                if (notEnough) WarningBanner("NOT ENOUGH at ${snapshot.locationName(fromLoc)} (only ${MoneyFormatter.qty(availAtFrom)} left).", isError = true)
+                if (notEnough) WarningBanner("NOT ENOUGH at ${snapshot.locationName(fromLoc)} (only ${MoneyFormatter.qty(availAtFrom ?: 0.0)} left).", isError = true)
 
+                val valid = (selectedProduct != null || itemDescription.isNotBlank()) && qty > 0 && !sameLocation
                 Button(
                     onClick = {
-                        val prod = selectedProduct ?: return@Button
-                        onRecordTransfer(prod.id, fromLoc, toLoc, qty, note)
+                        onRecordTransfer(selectedProduct?.id, itemDescription, fromLoc, toLoc, qty, note)
                         qtyText = ""
+                        itemDescription = ""
                         note = ""
                     },
-                    enabled = selectedProduct != null && qty > 0 && !sameLocation,
+                    enabled = valid,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -227,11 +272,10 @@ private fun TransferTab(
 
         item { SectionHeader("Transfer history (${snapshot.transferChecks.size})") }
         items(snapshot.transferChecks.take(25), key = { it.transfer.id }) { chk ->
-            val prodName = snapshot.productById(chk.transfer.productId)?.name ?: "Product"
             SectionCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("$prodName • ${MoneyFormatter.qty(chk.transfer.qty)} pcs", style = MaterialTheme.typography.titleMedium)
+                        Text("${chk.displayItemName} • ${MoneyFormatter.qty(chk.transfer.qty)} pcs", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "${snapshot.locationName(chk.transfer.fromLocationCode)} → ${snapshot.locationName(chk.transfer.toLocationCode)} • ${formatShortDate(chk.transfer.dateEpochMillis)}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -254,10 +298,11 @@ private fun TransferTab(
 @Composable
 private fun AdjustTab(
     snapshot: BusinessSnapshot,
-    onRecordAdjustment: (locationCode: String, productId: Long, qtyChange: Double, reason: String) -> Unit
+    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String) -> Unit
 ) {
     var selectedLoc by remember { mutableStateOf(LocationCodes.SHOP_1) }
-    var selectedProduct by remember(snapshot.products) { mutableStateOf(snapshot.products.firstOrNull()) }
+    var selectedProduct by remember { mutableStateOf<ProductEntity?>(snapshot.products.firstOrNull()) }
+    var itemDescription by remember { mutableStateOf("") }
     var qtyChangeText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     val qtyChange = qtyChangeText.toDoubleOrNull() ?: 0.0
@@ -282,12 +327,13 @@ private fun AdjustTab(
                     itemLabel = { snapshot.locationName(it) },
                     onSelected = { selectedLoc = it }
                 )
-                DropdownPickerField(
-                    label = "Product",
-                    selectedText = selectedProduct?.name ?: "Select",
-                    items = snapshot.products,
-                    itemLabel = { it.name },
-                    onSelected = { selectedProduct = it }
+                GoodsDescriptorBox(
+                    products = snapshot.products,
+                    selectedProduct = selectedProduct,
+                    descriptionText = itemDescription,
+                    onSelectProduct = { selectedProduct = it },
+                    onDescriptionChange = { itemDescription = it },
+                    descriptionLabel = "Item / custom goods description"
                 )
                 NumberInputField(
                     value = qtyChangeText,
@@ -307,12 +353,12 @@ private fun AdjustTab(
                 )
                 Button(
                     onClick = {
-                        val prod = selectedProduct ?: return@Button
-                        onRecordAdjustment(selectedLoc, prod.id, qtyChange, reason.ifBlank { "Manual adjustment" })
+                        onRecordAdjustment(selectedLoc, selectedProduct?.id, itemDescription, qtyChange, reason.ifBlank { "Manual adjustment" })
                         qtyChangeText = ""
+                        itemDescription = ""
                         reason = ""
                     },
-                    enabled = selectedProduct != null && qtyChange != 0.0,
+                    enabled = (selectedProduct != null || itemDescription.isNotBlank()) && qtyChange != 0.0,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -322,11 +368,11 @@ private fun AdjustTab(
         }
         item { SectionHeader("Adjustment log (${snapshot.adjustments.size})") }
         items(snapshot.adjustments.take(25), key = { it.id }) { adj ->
-            val prodName = snapshot.productById(adj.productId)?.name ?: "Product"
+            val itemName = snapshot.displayItemName(adj.productId, adj.itemDescription)
             SectionCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("$prodName • ${snapshot.locationName(adj.locationCode)}", style = MaterialTheme.typography.titleMedium)
+                        Text("$itemName • ${snapshot.locationName(adj.locationCode)}", style = MaterialTheme.typography.titleMedium)
                         Text("${adj.reason} • ${formatShortDate(adj.dateEpochMillis)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     StatusPill(
@@ -345,7 +391,7 @@ private fun RefillTab(
     snapshot: BusinessSnapshot,
     canEdit: Boolean,
     onUpdateTargets: (ProductEntity, Double?, Double?) -> Unit,
-    onRecordTransfer: (productId: Long, fromCode: String, toCode: String, qty: Double, note: String) -> Unit
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit
 ) {
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
@@ -399,16 +445,16 @@ private fun RefillTab(
                             onClick = { editingProduct = row.product },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
-                        ) { Text("Set Targets") }
+                        ) { Text("Targets") }
                         if (row.sendToShop1 > 0) {
                             FilledTonalButton(
-                                onClick = { onRecordTransfer(row.product.id, LocationCodes.STORAGE, LocationCodes.SHOP_1, row.sendToShop1, "Auto refill") },
+                                onClick = { onRecordTransfer(row.product.id, "", LocationCodes.STORAGE, LocationCodes.SHOP_1, row.sendToShop1, "Auto refill") },
                                 shape = RoundedCornerShape(10.dp)
                             ) { Text("→ Shop 1 (${MoneyFormatter.qty(row.sendToShop1)})") }
                         }
                         if (row.sendToShop2 > 0) {
                             FilledTonalButton(
-                                onClick = { onRecordTransfer(row.product.id, LocationCodes.STORAGE, LocationCodes.SHOP_2, row.sendToShop2, "Auto refill") },
+                                onClick = { onRecordTransfer(row.product.id, "", LocationCodes.STORAGE, LocationCodes.SHOP_2, row.sendToShop2, "Auto refill") },
                                 shape = RoundedCornerShape(10.dp)
                             ) { Text("→ Shop 2 (${MoneyFormatter.qty(row.sendToShop2)})") }
                         }

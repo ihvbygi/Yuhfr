@@ -1,14 +1,17 @@
 package com.homegoods.tracker.ui.screens.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -16,6 +19,7 @@ import com.homegoods.tracker.data.local.entity.UserRole
 import com.homegoods.tracker.data.local.entity.WorkerEntity
 import com.homegoods.tracker.domain.BusinessEngine
 import com.homegoods.tracker.domain.BusinessSnapshot
+import com.homegoods.tracker.domain.DashboardPeriod
 import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
@@ -75,8 +79,8 @@ private fun OwnerHomeContent(
     onNavigateWorkers: () -> Unit,
     onLoadSampleData: () -> Unit
 ) {
-    var showToday by remember { mutableStateOf(true) }
-    val dash = if (showToday) snapshot.dashboardToday else snapshot.dashboardAllTime
+    var selectedPeriod by remember { mutableStateOf(DashboardPeriod.TODAY) }
+    val dash = snapshot.dashboardFor(selectedPeriod)
     val hasAnyTransactions = snapshot.sales.isNotEmpty() || snapshot.purchases.isNotEmpty() || snapshot.materials.isNotEmpty()
 
     LazyColumn(
@@ -86,39 +90,42 @@ private fun OwnerHomeContent(
     ) {
         // Period switcher
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = if (showToday) "Today's Snapshot" else "All-Time Overview",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = snapshot.settings.businessName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = when (selectedPeriod) {
+                                DashboardPeriod.TODAY -> "Today's Business"
+                                DashboardPeriod.WEEK -> "Last 7 Days"
+                                DashboardPeriod.MONTH -> "Last 30 Days"
+                                DashboardPeriod.ALL -> "All-Time Summary"
+                            },
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "${snapshot.settings.businessName} • 1 Storage, 2 Shops",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                SingleChoiceSegmentedButtonRow {
-                    SegmentedButton(
-                        selected = showToday,
-                        onClick = { showToday = true },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2)
-                    ) { Text("Today") }
-                    SegmentedButton(
-                        selected = !showToday,
-                        onClick = { showToday = false },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2)
-                    ) { Text("All") }
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    DashboardPeriod.entries.forEachIndexed { idx, p ->
+                        SegmentedButton(
+                            selected = selectedPeriod == p,
+                            onClick = { selectedPeriod = p },
+                            shape = SegmentedButtonDefaults.itemShape(idx, DashboardPeriod.entries.size)
+                        ) { Text(p.label) }
+                    }
                 }
             }
         }
 
-        // First-run sample data banner
         if (!hasAnyTransactions) {
             item {
                 SectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)) {
@@ -138,7 +145,7 @@ private fun OwnerHomeContent(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                "Start entering sales, or load the workbook's example entries to preview every report.",
+                                "Start describing & selling goods directly, or load sample data to preview charts and reports.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
@@ -155,7 +162,6 @@ private fun OwnerHomeContent(
             }
         }
 
-        // Warnings Banner if any workbook checks fail
         val totalIssues = dash.transfersWithProblems + dash.salesWithStockProblems + dash.negativeStockCount
         if (totalIssues > 0) {
             item {
@@ -166,63 +172,71 @@ private fun OwnerHomeContent(
             }
         }
 
-        // Hero Sales & Profit Card
+        // Gradient Hero Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = BrandColors.TealPrimary)
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = if (showToday) "Sales today" else "Total sales",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.8f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(BrandColors.TealDeep, BrandColors.TealPrimary, BrandColors.TealSoft)
                             )
-                            Text(
-                                text = MoneyFormatter.birr(dash.salesTotal, cur),
-                                style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-                                color = Color.White
+                        )
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Sales (${selectedPeriod.label})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                                Text(
+                                    text = MoneyFormatter.birr(dash.salesTotal, cur),
+                                    style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                                    color = Color.White
+                                )
+                            }
+                            StatusPill(
+                                text = if (dash.netProfit >= 0) "Net +${MoneyFormatter.birr(dash.netProfit, cur)}"
+                                else "Net ${MoneyFormatter.birr(dash.netProfit, cur)}",
+                                textColor = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
+                                backgroundColor = Color.White
                             )
                         }
-                        StatusPill(
-                            text = if (dash.netProfit >= 0) "Net +${MoneyFormatter.birr(dash.netProfit, cur)}"
-                            else "Net ${MoneyFormatter.birr(dash.netProfit, cur)}",
-                            textColor = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
-                            backgroundColor = Color.White
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            MiniHeroStat("Cash", MoneyFormatter.birr(dash.cashReceivedFromSales, cur))
+                            MiniHeroStat("Telebirr/Bank", MoneyFormatter.birr(dash.digitalReceivedFromSales, cur))
+                            MiniHeroStat("Credit owed", MoneyFormatter.birr(dash.soldOnCreditUnpaid, cur))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            MiniHeroStat("COGS", MoneyFormatter.birr(dash.costOfGoodsSold, cur))
+                            MiniHeroStat("Expenses", MoneyFormatter.birr(dash.expensesTotal, cur))
+                            MiniHeroStat("Gross profit", MoneyFormatter.birr(dash.grossProfit, cur))
+                        }
+                        Text(
+                            text = "Shop worker pay: ${MoneyFormatter.birr(dash.shopWorkerPayTotal, cur)} • Piece pay stays in pillow cost.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.74f)
                         )
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        MiniHeroStat("Cash in", MoneyFormatter.birr(dash.cashReceivedFromSales, cur))
-                        MiniHeroStat("On credit", MoneyFormatter.birr(dash.soldOnCreditUnpaid, cur))
-                        MiniHeroStat("Gross profit", MoneyFormatter.birr(dash.grossProfit, cur))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        MiniHeroStat("COGS", MoneyFormatter.birr(dash.costOfGoodsSold, cur))
-                        MiniHeroStat("Expenses", MoneyFormatter.birr(dash.expensesTotal, cur))
-                        MiniHeroStat("Shop pay", MoneyFormatter.birr(dash.shopWorkerPayTotal, cur))
-                    }
-                    Text(
-                        text = "Piece pay is inside pillow cost — never subtracted twice.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
                 }
             }
         }
@@ -236,7 +250,18 @@ private fun OwnerHomeContent(
                 QuickActionChip("Sell", Icons.Filled.PointOfSale, Modifier.weight(1f), onNavigateSell)
                 QuickActionChip("Stock", Icons.Filled.Inventory2, Modifier.weight(1f), onNavigateStock)
                 QuickActionChip("Buy", Icons.Filled.ShoppingCart, Modifier.weight(1f), onNavigateBuy)
-                QuickActionChip("Make", Icons.Filled.PrecisionManufacturing, Modifier.weight(1f), onNavigateProduction)
+                QuickActionChip("Produce", Icons.Filled.PrecisionManufacturing, Modifier.weight(1f), onNavigateProduction)
+            }
+        }
+
+        // 7-Day Sales & Profit Bar Chart
+        item {
+            SectionCard {
+                SectionHeader("7-day sales & profit trend")
+                WeeklySalesProfitChart(
+                    points = snapshot.last7DaysChart,
+                    currencySymbol = cur
+                )
             }
         }
 
@@ -258,7 +283,7 @@ private fun OwnerHomeContent(
                     label = "You owe suppliers",
                     value = MoneyFormatter.birr(dash.youOweSuppliers, cur),
                     accent = if (dash.youOweSuppliers > 0) BrandColors.AlertRed else BrandColors.ProfitGreen,
-                    icon = Icons.Filled.ReceiptLong,
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     modifier = Modifier.weight(1f),
                     onClick = onNavigateDebts
                 )
@@ -291,7 +316,47 @@ private fun OwnerHomeContent(
             }
         }
 
-        // Materials in hand
+        // Top Selling Goods Leaderboard
+        if (dash.topProducts.isNotEmpty()) {
+            item {
+                SectionCard {
+                    SectionHeader("Top selling items (${selectedPeriod.label})")
+                    dash.topProducts.forEachIndexed { idx, item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusPill(
+                                    text = "#${idx + 1}",
+                                    textColor = MaterialTheme.colorScheme.primary,
+                                    backgroundColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                                Column {
+                                    Text(item.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "${MoneyFormatter.qty(item.qtySold)} sold • Profit ${MoneyFormatter.birr(item.profit, cur)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                MoneyFormatter.birr(item.revenue, cur),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Raw Materials in Hand
         item {
             SectionCard {
                 SectionHeader("Raw materials in hand", actionLabel = "Production", onAction = onNavigateProduction)
@@ -445,7 +510,7 @@ private fun ShopWorkerHomeContent(
         it.sale.locationCode == shopCode && BusinessEngine.epochToLocalDate(it.sale.dateEpochMillis) == today
     }
     val totalToday = todaySales.sumOf { it.total }
-    val expectedCash = snapshot.expectedCashForShopOnDate(shopCode, today)
+    val breakdown = snapshot.drawerBreakdownForShopOnDate(shopCode, today)
     val creditToday = todaySales.sumOf { it.stillOwed }
     val closedToday = snapshot.dailyClosings.firstOrNull {
         it.locationCode == shopCode && BusinessEngine.epochToLocalDate(it.dateEpochMillis) == today
@@ -467,21 +532,28 @@ private fun ShopWorkerHomeContent(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = BrandColors.TealPrimary)
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Today's sales at $shopName", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        MoneyFormatter.birr(totalToday, cur),
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum")
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        MiniHeroStat("Cash in drawer", MoneyFormatter.birr(expectedCash, cur))
-                        MiniHeroStat("Sold on credit", MoneyFormatter.birr(creditToday, cur))
-                        MiniHeroStat("Sales count", todaySales.size.toString())
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(BrandColors.TealDeep, BrandColors.TealPrimary)))
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Today's sales at $shopName", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            MoneyFormatter.birr(totalToday, cur),
+                            color = Color.White,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum")
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            MiniHeroStat("Cash in drawer", MoneyFormatter.birr(breakdown.physicalCashExpected, cur))
+                            MiniHeroStat("Telebirr/Bank", MoneyFormatter.birr(breakdown.digitalReceived, cur))
+                            MiniHeroStat("On credit", MoneyFormatter.birr(creditToday, cur))
+                        }
                     }
                 }
             }
@@ -513,7 +585,8 @@ private fun ShopWorkerHomeContent(
                 SectionHeader("Daily cash closing status")
                 if (closedToday != null) {
                     StatusPill("CLOSED TODAY", BrandColors.ProfitGreen, BrandColors.ProfitGreenBg)
-                    MetricRow("Expected cash", MoneyFormatter.birr(closedToday.expectedCash, cur))
+                    MetricRow("Expected drawer cash", MoneyFormatter.birr(closedToday.expectedCash, cur))
+                    MetricRow("Digital (Telebirr/Bank)", MoneyFormatter.birr(closedToday.digitalReceived, cur), BrandColors.TelebirrBlue)
                     MetricRow("Counted cash", MoneyFormatter.birr(closedToday.countedCash, cur))
                     MetricRow(
                         "Difference",
@@ -524,7 +597,7 @@ private fun ShopWorkerHomeContent(
                 } else {
                     StatusPill("NOT CLOSED YET", BrandColors.WarnAmber, BrandColors.WarnAmberBg)
                     Text(
-                        "Open the Sell tab and tap 'Close Day Cash' when the shop closes.",
+                        "Open the Sell tab and tap 'Close Cash' when the shop closes.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -642,7 +715,7 @@ private fun MiniHeroStat(label: String, value: String) {
 private fun MaterialPill(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(
@@ -668,13 +741,13 @@ private fun QuickActionChip(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         onClick = onClick
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {

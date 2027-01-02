@@ -82,7 +82,6 @@ fun HomeGoodsRoot(
         return
     }
 
-    // Role-based visible tabs
     val tabs = remember(user.role) {
         when (user.role) {
             UserRole.OWNER -> listOf(AppTab.HOME, AppTab.SELL, AppTab.STOCK, AppTab.BUY, AppTab.MORE)
@@ -174,7 +173,7 @@ fun HomeGoodsRoot(
                 AppTab.SELL -> SellScreen(
                     snapshot = snap,
                     currentUser = user,
-                    onRecordSale = viewModel::recordSale,
+                    onRecordSaleBatch = viewModel::recordSaleBatch,
                     onShowReceipt = { sale -> activeReceiptPreview = viewModel.buildReceiptForSale(sale) },
                     onDeleteSale = viewModel::deleteSale,
                     onRecordClosing = viewModel::recordDailyClosing
@@ -221,6 +220,11 @@ fun HomeGoodsRoot(
                     onExportBackup = {
                         viewModel.exportBackup { json ->
                             shareText("Home Goods Backup (JSON)", json)
+                        }
+                    },
+                    onExportSalesCsv = {
+                        viewModel.exportSalesCsv { csv ->
+                            shareText("Home Goods Sales (CSV)", csv)
                         }
                     },
                     onCheckSync = viewModel::triggerSyncCheck
