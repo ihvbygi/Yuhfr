@@ -251,7 +251,8 @@ class MainViewModel @Inject constructor(
         fromLocationCode: String,
         toLocationCode: String,
         qty: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         viewModelScope.launch {
             repository.recordTransfer(
@@ -261,7 +262,8 @@ class MainViewModel @Inject constructor(
                 toLocationCode = toLocationCode,
                 qty = qty,
                 recordedByWorkerId = currentUser.value?.id,
-                note = note
+                note = note,
+                businessDate = businessDate
             )
             _message.emit(AppUiMessage.Info("Transfer recorded"))
         }
@@ -272,7 +274,8 @@ class MainViewModel @Inject constructor(
         productId: Long?,
         itemDescription: String,
         qtyChange: Double,
-        reason: String
+        reason: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         viewModelScope.launch {
             repository.recordAdjustment(
@@ -281,7 +284,8 @@ class MainViewModel @Inject constructor(
                 itemDescription = itemDescription,
                 qtyChange = qtyChange,
                 reason = reason,
-                recordedByWorkerId = currentUser.value?.id
+                recordedByWorkerId = currentUser.value?.id,
+                businessDate = businessDate
             )
             _message.emit(AppUiMessage.Info("Stock adjustment saved"))
         }

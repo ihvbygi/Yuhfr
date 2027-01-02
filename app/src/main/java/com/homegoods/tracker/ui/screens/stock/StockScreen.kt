@@ -21,13 +21,14 @@ import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
 import com.homegoods.tracker.ui.theme.BrandColors
+import java.time.LocalDate
 
 @Composable
 fun StockScreen(
     snapshot: BusinessSnapshot,
-    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String, businessDate: String) -> Unit,
     onDeleteTransfer: (Long) -> Unit,
-    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String) -> Unit,
+    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String, businessDate: String) -> Unit,
     onUpdateTargets: (product: ProductEntity, shop1Target: Double?, shop2Target: Double?) -> Unit
 ) {
     val cur = snapshot.settings.currencySymbol
@@ -140,9 +141,10 @@ private fun StockLocNumber(label: String, qty: Double, modifier: Modifier = Modi
 @Composable
 private fun TransferTab(
     snapshot: BusinessSnapshot,
-    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit,
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String, businessDate: String) -> Unit,
     onDeleteTransfer: (Long) -> Unit
 ) {
+    var businessDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var linkedProduct by remember(snapshot.products) { mutableStateOf(snapshot.products.firstOrNull()) }
     var itemDesc by remember { mutableStateOf(snapshot.products.firstOrNull()?.name ?: "") }
     var fromLoc by remember { mutableStateOf(LocationCodes.STORAGE) }
@@ -164,7 +166,17 @@ private fun TransferTab(
     ) {
         item {
             SectionCard {
-                Text("Move stock between Storage, Shop 1 & Shop 2", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Move stock", style = MaterialTheme.typography.titleMedium)
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it }
+                    )
+                }
                 FreeTextWithQuickPicks(
                     value = itemDesc,
                     onValueChange = {
@@ -214,17 +226,17 @@ private fun TransferTab(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (sameLocation) WarningBanner("FROM and TO locations cannot be the same.", isError = true)
-                if (notEnough && availAtFrom != null) WarningBanner("NOT ENOUGH at ${snapshot.locationName(fromLoc)} (only ${MoneyFormatter.qty(availAtFrom)} left).", isError = true)
+                if (notEnough) WarningBanner("NOT ENOUGH at ${snapshot.locationName(fromLoc)} (only ${MoneyFormatter.qty(availAtFrom ?: 0.0)} left).", isError = true)
 
                 Button(
                     onClick = {
-                        onRecordTransfer(linkedProduct?.id, itemDesc, fromLoc, toLoc, qty, note)
+                        onRecordTransfer(linkedProduct?.id, itemDesc, fromLoc, toLoc, qty, note, businessDate)
                         qtyText = ""
                         note = ""
                     },
                     enabled = itemDesc.isNotBlank() && qty > 0 && !sameLocation,
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -260,8 +272,9 @@ private fun TransferTab(
 @Composable
 private fun AdjustTab(
     snapshot: BusinessSnapshot,
-    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String) -> Unit
+    onRecordAdjustment: (locationCode: String, productId: Long?, itemDescription: String, qtyChange: Double, reason: String, businessDate: String) -> Unit
 ) {
+    var businessDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var selectedLoc by remember { mutableStateOf(LocationCodes.SHOP_1) }
     var linkedProduct by remember(snapshot.products) { mutableStateOf(snapshot.products.firstOrNull()) }
     var itemDesc by remember { mutableStateOf(snapshot.products.firstOrNull()?.name ?: "") }
@@ -276,12 +289,31 @@ private fun AdjustTab(
     ) {
         item {
             SectionCard {
-                Text("Damaged, lost, or count fix", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Damaged, lost, or count", style = MaterialTheme.typography.titleMedium)
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it }
+                    )
+                }
                 Text(
                     "Use a minus number (e.g. -2) for damaged/lost items, or a plus number to add found stock.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Damaged", "Lost", "Count fix").forEach { quick ->
+                        FilterChip(
+                            selected = reason.equals(quick, ignoreCase = true),
+                            onClick = { reason = quick },
+                            label = { Text(quick) }
+                        )
+                    }
+                }
                 DropdownPickerField(
                     label = "Location",
                     selectedText = snapshot.locationName(selectedLoc),
@@ -323,13 +355,13 @@ private fun AdjustTab(
                 )
                 Button(
                     onClick = {
-                        onRecordAdjustment(selectedLoc, linkedProduct?.id, itemDesc, qtyChange, reason.ifBlank { "Manual adjustment" })
+                        onRecordAdjustment(selectedLoc, linkedProduct?.id, itemDesc, qtyChange, reason.ifBlank { "Manual adjustment" }, businessDate)
                         qtyChangeText = ""
                         reason = ""
                     },
                     enabled = itemDesc.isNotBlank() && qtyChange != 0.0,
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Save Adjustment")
                 }
@@ -359,7 +391,7 @@ private fun AdjustTab(
 private fun RefillTab(
     snapshot: BusinessSnapshot,
     onUpdateTargets: (ProductEntity, Double?, Double?) -> Unit,
-    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String) -> Unit
+    onRecordTransfer: (productId: Long?, itemDescription: String, fromCode: String, toCode: String, qty: Double, note: String, businessDate: String) -> Unit
 ) {
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
@@ -420,14 +452,14 @@ private fun RefillTab(
                     ) { Text("Targets") }
                     if (row.sendToShop1 > 0) {
                         FilledTonalButton(
-                            onClick = { onRecordTransfer(row.product.id, row.product.name, LocationCodes.STORAGE, LocationCodes.SHOP_1, row.sendToShop1, "Auto refill") },
+                            onClick = { onRecordTransfer(row.product.id, row.product.name, LocationCodes.STORAGE, LocationCodes.SHOP_1, row.sendToShop1, "Auto refill", LocalDate.now().toString()) },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) { Text("→ S1 (${MoneyFormatter.qty(row.sendToShop1)})", maxLines = 1) }
                     }
                     if (row.sendToShop2 > 0) {
                         FilledTonalButton(
-                            onClick = { onRecordTransfer(row.product.id, row.product.name, LocationCodes.STORAGE, LocationCodes.SHOP_2, row.sendToShop2, "Auto refill") },
+                            onClick = { onRecordTransfer(row.product.id, row.product.name, LocationCodes.STORAGE, LocationCodes.SHOP_2, row.sendToShop2, "Auto refill", LocalDate.now().toString()) },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) { Text("→ S2 (${MoneyFormatter.qty(row.sendToShop2)})", maxLines = 1) }
