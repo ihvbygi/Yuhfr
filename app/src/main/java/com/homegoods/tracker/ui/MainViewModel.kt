@@ -307,7 +307,12 @@ class MainViewModel @Inject constructor(
         newSupplierName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        transportFee: Double = 0.0,
+        loadingFee: Double = 0.0,
+        otherFee: Double = 0.0,
+        paidFromDrawer: String? = null
     ) {
         viewModelScope.launch {
             repository.recordPurchase(
@@ -323,7 +328,12 @@ class MainViewModel @Inject constructor(
                 newSupplierName = newSupplierName,
                 paymentMethod = paymentMethod,
                 paidNow = paidNow,
-                note = note
+                note = note,
+                businessDate = businessDate,
+                transportFee = transportFee,
+                loadingFee = loadingFee,
+                otherFee = otherFee,
+                paidFromDrawer = paidFromDrawer
             )
             _message.emit(AppUiMessage.Info("Purchase batch saved"))
         }
@@ -342,7 +352,12 @@ class MainViewModel @Inject constructor(
         newSupplierName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        transportFee: Double = 0.0,
+        loadingFee: Double = 0.0,
+        otherFee: Double = 0.0,
+        paidFromDrawer: String? = null
     ) {
         viewModelScope.launch {
             repository.recordMaterialPurchase(
@@ -358,7 +373,12 @@ class MainViewModel @Inject constructor(
                 newSupplierName = newSupplierName,
                 paymentMethod = paymentMethod,
                 paidNow = paidNow,
-                note = note
+                note = note,
+                businessDate = businessDate,
+                transportFee = transportFee,
+                loadingFee = loadingFee,
+                otherFee = otherFee,
+                paidFromDrawer = paidFromDrawer
             )
             _message.emit(AppUiMessage.Info("${materialKind.shortName} batch saved"))
         }
