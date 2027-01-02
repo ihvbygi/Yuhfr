@@ -1,13 +1,6 @@
 package com.homegoods.tracker.ui
 
-import com.homegoods.tracker.data.local.PinHasher
-import com.homegoods.tracker.ui.components.BackupDialog
-import com.homegoods.tracker.ui.components.ChangeDefaultPinDialog
 import android.content.Intent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +19,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.homegoods.tracker.data.local.PinHasher
 import com.homegoods.tracker.data.local.entity.UserRole
+import com.homegoods.tracker.ui.components.BackupDialog
+import com.homegoods.tracker.ui.components.ChangeDefaultPinDialog
 import com.homegoods.tracker.ui.screens.auth.PinLoginScreen
 import com.homegoods.tracker.ui.screens.buy.BuyScreen
 import com.homegoods.tracker.ui.screens.home.HomeScreen
@@ -35,20 +36,35 @@ import com.homegoods.tracker.ui.screens.more.MoreSection
 import com.homegoods.tracker.ui.screens.production.ProductionScreen
 import com.homegoods.tracker.ui.screens.sell.SellScreen
 import com.homegoods.tracker.ui.screens.stock.StockScreen
+import com.homegoods.tracker.ui.theme.HomeGoodsTheme
 
-private enum class AppTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Filled.Home),
-    SELL("Sell", Icons.Filled.PointOfSale),
-    STOCK("Stock", Icons.Filled.Inventory2),
-    BUY("Buy", Icons.Filled.ShoppingCart),
-    PRODUCTION("Produce", Icons.Filled.PrecisionManufacturing),
-    MORE("More", Icons.Filled.MoreHoriz)
+private enum class AppRoute(val route: String, val label: String, val icon: ImageVector) {
+    HOME("home", "Home", Icons.Filled.Home),
+    SELL("sell", "Sell", Icons.Filled.PointOfSale),
+    BUY("buy", "Buy", Icons.Filled.ShoppingCart),
+    MAKE("make", "Make", Icons.Filled.PrecisionManufacturing),
+    STOCK("stock", "Stock", Icons.Filled.Inventory2),
+    MONEY("money", "Money", Icons.Filled.AccountBalanceWallet),
+    SETTINGS("settings", "Settings", Icons.Filled.Settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeGoodsRoot(
     viewModel: MainViewModel = hiltViewModel()
+) {
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val useDarkTheme = snapshot?.settings?.themeMode.equals("DARK", ignoreCase = true)
+
+    HomeGoodsTheme(darkTheme = useDarkTheme) {
+        HomeGoodsRootContent(viewModel = viewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeGoodsRootContent(
+    viewModel: MainViewModel
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -81,7 +97,7 @@ fun HomeGoodsRoot(
         return
     }
 
-    // Optional Owner App Lock — disabled by default so the owner opens straight into Shop 2 workspace!
+    // Optional Owner App Lock — disabled by default so the owner opens straight into Shop 2 workspace.
     val user = currentUser
     if (isLocked || user == null) {
         if (snap.settings.requirePinLock || isLocked) {
@@ -103,12 +119,34 @@ fun HomeGoodsRoot(
         }
     }
 
-    val tabs = remember {
-        listOf(AppTab.HOME, AppTab.SELL, AppTab.STOCK, AppTab.BUY, AppTab.MORE)
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: AppRoute.HOME.route
+    val currentAppRoute = AppRoute.entries.firstOrNull { it.route == currentRoute } ?: AppRoute.HOME
+
+    // Bottom bar per Section 7: Home, Sell, Buy, Make, Stock
+    val bottomTabs = remember {
+        listOf(AppRoute.HOME, AppRoute.SELL, AppRoute.BUY, AppRoute.MAKE, AppRoute.STOCK)
     }
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var moreInitialSection by remember { mutableStateOf(MoreSection.HUB) }
+    var moneyInitialSection by remember { mutableStateOf(MoreSection.HUB) }
+
+    fun navigateTopLevel(route: AppRoute) {
+        navController.navigate(route.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun navigateMoney(section: MoreSection) {
+        moneyInitialSection = section
+        navController.navigate(AppRoute.MONEY.route) {
+            launchSingleTop = true
+        }
+    }
 
     fun shareText(title: String, body: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -135,11 +173,11 @@ fun HomeGoodsRoot(
                 title = {
                     Column {
                         Text(
-                            text = if (currentTab == AppTab.HOME) snap.settings.businessName else currentTab.label,
+                            text = if (currentAppRoute == AppRoute.HOME) snap.settings.businessName else currentAppRoute.label,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "${snap.settings.shop2Name} • Managing ${snap.settings.shop1Name} (${snap.settings.shop1ManagerName})",
+                            text = "${snap.settings.shop2Name} • ${snap.settings.shop1Name} (${snap.settings.shop1ManagerName})",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -147,14 +185,25 @@ fun HomeGoodsRoot(
                     }
                 },
                 actions = {
-                    if (currentTab == AppTab.MORE) {
+                    if (currentAppRoute == AppRoute.MONEY || currentAppRoute == AppRoute.SETTINGS) {
                         TextButton(onClick = { showBackup = true }) { Text("Backup") }
                     }
-                    IconButton(onClick = { currentTab = AppTab.PRODUCTION }) {
+                    // Top bar per Section 7: Money and Settings
+                    IconButton(onClick = { navigateMoney(MoreSection.HUB) }) {
                         Icon(
-                            Icons.Filled.PrecisionManufacturing,
-                            contentDescription = "Pillow Production & Batch Costing",
-                            tint = if (currentTab == AppTab.PRODUCTION) MaterialTheme.colorScheme.primary
+                            Icons.Filled.AccountBalanceWallet,
+                            contentDescription = "Money",
+                            tint = if (currentAppRoute == AppRoute.MONEY) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        navController.navigate(AppRoute.SETTINGS.route) { launchSingleTop = true }
+                    }) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "Settings",
+                            tint = if (currentAppRoute == AppRoute.SETTINGS) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -173,15 +222,12 @@ fun HomeGoodsRoot(
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp
+                tonalElevation = 1.dp
             ) {
-                tabs.forEach { tab ->
+                bottomTabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = {
-                            if (tab == AppTab.MORE) moreInitialSection = MoreSection.HUB
-                            currentTab = tab
-                        },
+                        selected = currentAppRoute == tab,
+                        onClick = { navigateTopLevel(tab) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label, maxLines = 1) }
                     )
@@ -189,98 +235,122 @@ fun HomeGoodsRoot(
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "tabContent"
-            ) { tab ->
-                when (tab) {
-                    AppTab.HOME -> HomeScreen(
-                        snapshot = snap,
-                        onNavigateSell = { currentTab = AppTab.SELL },
-                        onNavigateStock = { currentTab = AppTab.STOCK },
-                        onNavigateBuy = { currentTab = AppTab.BUY },
-                        onNavigateProduction = { currentTab = AppTab.PRODUCTION },
-                        onNavigateDebts = {
-                            moreInitialSection = MoreSection.DEBTS
-                            currentTab = AppTab.MORE
-                        },
-                        onNavigateWorkers = {
-                            moreInitialSection = MoreSection.WORKERS
-                            currentTab = AppTab.MORE
-                        },
-                        onNavigateClosings = {
-                            moreInitialSection = MoreSection.CLOSINGS
-                            currentTab = AppTab.MORE
-                        },
-                        onMarkClosingHandedOver = viewModel::markClosingHandedOver,
-                        onShareShop1Summary = {
-                            val summary = viewModel.buildShop1HandoverSummary()
-                            activeSharePreview = "${snap.settings.shop1Name} Daily Check-In" to summary
-                        }
-                    )
-                    AppTab.SELL -> SellScreen(
-                        snapshot = snap,
-                        onRecordSaleBatch = viewModel::recordSaleBatch,
-                        onShowReceipt = { sale ->
-                            activeSharePreview = "Sale Receipt" to viewModel.buildReceiptForSale(sale)
-                        },
-                        onDeleteSale = viewModel::deleteSale,
-                        onRecordClosing = viewModel::recordDailyClosing
-                    )
-                    AppTab.STOCK -> StockScreen(
-                        snapshot = snap,
-                        onRecordTransfer = viewModel::recordTransfer,
-                        onDeleteTransfer = viewModel::deleteTransfer,
-                        onRecordAdjustment = viewModel::recordAdjustment,
-                        onUpdateTargets = viewModel::updateProductTargets
-                    )
-                    AppTab.BUY -> BuyScreen(
-                        snapshot = snap,
-                        onRecordPurchase = viewModel::recordPurchase,
-                        onRecordMaterial = viewModel::recordMaterial,
-                        onDeletePurchase = viewModel::deletePurchase,
-                        onDeleteMaterial = viewModel::deleteMaterial
-                    )
-                    AppTab.PRODUCTION -> ProductionScreen(
-                        snapshot = snap,
-                        onRecordSewing = viewModel::recordSewing,
-                        onRecordProduction = viewModel::recordProduction,
-                        onDeleteSewing = viewModel::deleteSewing,
-                        onDeleteProduction = viewModel::deleteProduction,
-                        onSaveProduct = viewModel::saveProduct
-                    )
-                    AppTab.MORE -> MoreHubScreen(
-                        snapshot = snap,
-                        syncStatus = syncStatus,
-                        initialSection = moreInitialSection,
-                        onOpenProduction = { currentTab = AppTab.PRODUCTION },
-                        onRecordDebtPayment = viewModel::recordDebtPayment,
-                        onSaveParty = viewModel::saveParty,
-                        onRecordWorkerPay = viewModel::recordWorkerPay,
-                        onSaveWorker = viewModel::saveWorker,
-                        onUpdateWorkerPin = viewModel::updateWorkerPin,
-                        onRecordExpense = viewModel::recordExpense,
-                        onDeleteExpense = viewModel::deleteExpense,
-                        onDeleteWorkerPay = viewModel::deleteWorkerPay,
-                        onDeleteDebtPayment = viewModel::deleteDebtPayment,
-                        onMarkClosingHandedOver = viewModel::markClosingHandedOver,
-                        onSaveProduct = viewModel::saveProduct,
-                        onSaveSettings = viewModel::saveSettings,
-                        onExportBackup = {
-                            viewModel.exportBackup { json ->
-                                shareText("Home Goods Backup (JSON)", json)
-                            }
-                        },
-                        onExportSalesCsv = {
-                            viewModel.exportSalesCsv { csv ->
-                                shareText("Home Goods Sales (CSV)", csv)
-                            }
-                        },
-                        onCheckSync = viewModel::triggerSyncCheck
-                    )
-                }
+        NavHost(
+            navController = navController,
+            startDestination = AppRoute.HOME.route,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            composable(AppRoute.HOME.route) {
+                HomeScreen(
+                    snapshot = snap,
+                    onNavigateSell = { navigateTopLevel(AppRoute.SELL) },
+                    onNavigateStock = { navigateTopLevel(AppRoute.STOCK) },
+                    onNavigateBuy = { navigateTopLevel(AppRoute.BUY) },
+                    onNavigateProduction = { navigateTopLevel(AppRoute.MAKE) },
+                    onNavigateDebts = { navigateMoney(MoreSection.DEBTS) },
+                    onNavigateWorkers = { navigateMoney(MoreSection.WORKERS) },
+                    onNavigateClosings = { navigateMoney(MoreSection.CLOSINGS) },
+                    onMarkClosingHandedOver = viewModel::markClosingHandedOver,
+                    onShareShop1Summary = {
+                        val summary = viewModel.buildShop1HandoverSummary()
+                        activeSharePreview = "${snap.settings.shop1Name} Daily Check-In" to summary
+                    }
+                )
+            }
+            composable(AppRoute.SELL.route) {
+                SellScreen(
+                    snapshot = snap,
+                    onRecordSaleBatch = viewModel::recordSaleBatch,
+                    onShowReceipt = { sale ->
+                        activeSharePreview = "Sale Receipt" to viewModel.buildReceiptForSale(sale)
+                    },
+                    onDeleteSale = viewModel::deleteSale,
+                    onRecordClosing = viewModel::recordDailyClosing
+                )
+            }
+            composable(AppRoute.BUY.route) {
+                BuyScreen(
+                    snapshot = snap,
+                    onRecordPurchase = viewModel::recordPurchase,
+                    onRecordMaterial = viewModel::recordMaterial,
+                    onDeletePurchase = viewModel::deletePurchase,
+                    onDeleteMaterial = viewModel::deleteMaterial
+                )
+            }
+            composable(AppRoute.MAKE.route) {
+                ProductionScreen(
+                    snapshot = snap,
+                    onRecordSewing = viewModel::recordSewing,
+                    onRecordProduction = viewModel::recordProduction,
+                    onDeleteSewing = viewModel::deleteSewing,
+                    onDeleteProduction = viewModel::deleteProduction,
+                    onSaveProduct = viewModel::saveProduct
+                )
+            }
+            composable(AppRoute.STOCK.route) {
+                StockScreen(
+                    snapshot = snap,
+                    onRecordTransfer = viewModel::recordTransfer,
+                    onDeleteTransfer = viewModel::deleteTransfer,
+                    onRecordAdjustment = viewModel::recordAdjustment,
+                    onUpdateTargets = viewModel::updateProductTargets
+                )
+            }
+            composable(AppRoute.MONEY.route) {
+                MoreHubScreen(
+                    snapshot = snap,
+                    syncStatus = syncStatus,
+                    initialSection = moneyInitialSection,
+                    onOpenProduction = { navigateTopLevel(AppRoute.MAKE) },
+                    onRecordDebtPayment = viewModel::recordDebtPayment,
+                    onSaveParty = viewModel::saveParty,
+                    onRecordWorkerPay = viewModel::recordWorkerPay,
+                    onSaveWorker = viewModel::saveWorker,
+                    onUpdateWorkerPin = viewModel::updateWorkerPin,
+                    onRecordExpense = viewModel::recordExpense,
+                    onDeleteExpense = viewModel::deleteExpense,
+                    onDeleteWorkerPay = viewModel::deleteWorkerPay,
+                    onDeleteDebtPayment = viewModel::deleteDebtPayment,
+                    onMarkClosingHandedOver = viewModel::markClosingHandedOver,
+                    onSaveProduct = viewModel::saveProduct,
+                    onSaveSettings = viewModel::saveSettings,
+                    onExportBackup = {
+                        viewModel.exportBackup { json -> shareText("Home Goods Backup (JSON)", json) }
+                    },
+                    onExportSalesCsv = {
+                        viewModel.exportSalesCsv { csv -> shareText("Home Goods Sales (CSV)", csv) }
+                    },
+                    onCheckSync = viewModel::triggerSyncCheck
+                )
+            }
+            composable(AppRoute.SETTINGS.route) {
+                MoreHubScreen(
+                    snapshot = snap,
+                    syncStatus = syncStatus,
+                    initialSection = MoreSection.SETTINGS,
+                    onOpenProduction = { navigateTopLevel(AppRoute.MAKE) },
+                    onRecordDebtPayment = viewModel::recordDebtPayment,
+                    onSaveParty = viewModel::saveParty,
+                    onRecordWorkerPay = viewModel::recordWorkerPay,
+                    onSaveWorker = viewModel::saveWorker,
+                    onUpdateWorkerPin = viewModel::updateWorkerPin,
+                    onRecordExpense = viewModel::recordExpense,
+                    onDeleteExpense = viewModel::deleteExpense,
+                    onDeleteWorkerPay = viewModel::deleteWorkerPay,
+                    onDeleteDebtPayment = viewModel::deleteDebtPayment,
+                    onMarkClosingHandedOver = viewModel::markClosingHandedOver,
+                    onSaveProduct = viewModel::saveProduct,
+                    onSaveSettings = viewModel::saveSettings,
+                    onExportBackup = {
+                        viewModel.exportBackup { json -> shareText("Home Goods Backup (JSON)", json) }
+                    },
+                    onExportSalesCsv = {
+                        viewModel.exportSalesCsv { csv -> shareText("Home Goods Sales (CSV)", csv) }
+                    },
+                    onCheckSync = viewModel::triggerSyncCheck
+                )
             }
         }
     }
