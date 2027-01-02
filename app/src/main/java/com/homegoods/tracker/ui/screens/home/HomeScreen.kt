@@ -53,32 +53,10 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Period switcher
         item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF3B2F14), Color(0xFF17181F))))
-                    .border(1.dp, BrandColors.TealPrimary.copy(alpha = 0.4f), RoundedCornerShape(28.dp))
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("SALES • ${period.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = BrandColors.TealPrimary)
-                Text(MoneyFormatter.birr(dash.salesTotal, cur), fontSize = 36.sp, fontWeight = FontWeight.Bold, color = BrandColors.Ink)
-                Text(
-                    "${dash.saleCount} receipt(s) • Net profit ${MoneyFormatter.birr(dash.netProfit, cur)}",
-                    style = MaterialTheme.typography.bodyMedium, color = BrandColors.InkMuted
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onNavigateSell, modifier = Modifier.weight(1f).height(52.dp)) { Text("New sale") }
-                    OutlinedButton(onClick = onNavigateStock, modifier = Modifier.weight(1f).height(52.dp)) { Text("Stock") }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 DashboardPeriod.entries.forEachIndexed { idx, p ->
                     SegmentedButton(
@@ -90,7 +68,59 @@ fun HomeScreen(
             }
         }
 
-        // Warnings Banner if any workbook checks fail
+        // Main Flat Hero Card: Net profit large, Sales | Cash in | Owed to me
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Net profit (${period.label})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    StatusPill(
+                        text = "Margin ${MoneyFormatter.pct(dash.profitMarginPercent)}",
+                        textColor = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
+                        backgroundColor = if (dash.netProfit >= 0) BrandColors.ProfitGreenBg else BrandColors.AlertRedBg
+                    )
+                }
+                Text(
+                    text = MoneyFormatter.birr(dash.netProfit, cur),
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                    color = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MiniFlatStat("Sales", MoneyFormatter.birr(dash.salesTotal, cur))
+                    MiniFlatStat("Cash in", MoneyFormatter.birr(dash.cashReceivedFromSales, cur))
+                    MiniFlatStat("Owed to me", MoneyFormatter.birr(dash.customersOweYou, cur))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MiniFlatStat("COGS", MoneyFormatter.birr(dash.costOfGoodsSold, cur))
+                    MiniFlatStat("Expenses", MoneyFormatter.birr(dash.expensesTotal, cur))
+                    MiniFlatStat("Shop pay", MoneyFormatter.birr(dash.shopWorkerPayTotal, cur))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onNavigateSell,
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("New sale") }
+                    OutlinedButton(
+                        onClick = onNavigateStock,
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Stock") }
+                }
+            }
+        }
+
+        // Warnings Banner if any data checks fail
         val totalIssues = dash.transfersWithProblems + dash.salesWithStockProblems + dash.negativeStockCount
         if (totalIssues > 0) {
             item {
@@ -101,72 +131,7 @@ fun HomeScreen(
             }
         }
 
-        // Hero Sales & Profit Card with refined gradient
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(BrandColors.TealPrimary, BrandColors.TealDark)
-                        )
-                    )
-                    .padding(18.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Total sales (${period.label})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
-                            Text(
-                                text = MoneyFormatter.birr(dash.salesTotal, cur),
-                                style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-                                color = Color.White
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            StatusPill(
-                                text = if (dash.netProfit >= 0) "Net +${MoneyFormatter.birr(dash.netProfit, cur)}"
-                                else "Net ${MoneyFormatter.birr(dash.netProfit, cur)}",
-                                textColor = if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
-                                backgroundColor = Color.White
-                            )
-                            Text(
-                                text = "Margin ${MoneyFormatter.pct(dash.profitMarginPercent)}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        MiniHeroStat("Cash in", MoneyFormatter.birr(dash.cashReceivedFromSales, cur))
-                        MiniHeroStat("Digital", MoneyFormatter.birr(dash.digitalReceivedFromSales, cur))
-                        MiniHeroStat("Credit", MoneyFormatter.birr(dash.soldOnCreditUnpaid, cur))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        MiniHeroStat("COGS", MoneyFormatter.birr(dash.costOfGoodsSold, cur))
-                        MiniHeroStat("Expenses", MoneyFormatter.birr(dash.expensesTotal, cur))
-                        MiniHeroStat("Shop pay", MoneyFormatter.birr(dash.shopWorkerPayTotal, cur))
-                    }
-                    Text(
-                        text = "Piece pay (sewing + filling) is inside pillow cost — never subtracted twice.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
-                }
-            }
-        }
-
-        // Quick Actions (includes 1-tap Produce!)
+        // Quick Actions
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -174,7 +139,7 @@ fun HomeScreen(
             ) {
                 QuickActionChip("Sell", Icons.Filled.PointOfSale, Modifier.weight(1f), onNavigateSell)
                 QuickActionChip("Buy", Icons.Filled.ShoppingCart, Modifier.weight(1f), onNavigateBuy)
-                QuickActionChip("Produce", Icons.Filled.PrecisionManufacturing, Modifier.weight(1f), onNavigateProduction)
+                QuickActionChip("Make", Icons.Filled.PrecisionManufacturing, Modifier.weight(1f), onNavigateProduction)
                 QuickActionChip("Stock", Icons.Filled.Inventory2, Modifier.weight(1f), onNavigateStock)
             }
         }
@@ -567,16 +532,16 @@ private fun ShopMiniCard(
 }
 
 @Composable
-private fun MiniHeroStat(label: String, value: String) {
+private fun MiniFlatStat(label: String, value: String) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.72f))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             value,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),
-            color = Color.White
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
