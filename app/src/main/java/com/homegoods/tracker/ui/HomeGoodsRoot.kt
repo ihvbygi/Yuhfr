@@ -284,6 +284,7 @@ private fun HomeGoodsRootContent(
             composable(AppRoute.MAKE.route) {
                 ProductionScreen(
                     snapshot = snap,
+                    draftStore = viewModel.draftStore,
                     onRecordSewing = viewModel::recordSewing,
                     onRecordProduction = viewModel::recordProduction,
                     onDeleteSewing = viewModel::deleteSewing,

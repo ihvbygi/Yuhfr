@@ -16,18 +16,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.homegoods.tracker.data.local.DraftStore
+import com.homegoods.tracker.data.local.DraftStore.Companion.optStringOrEmpty
 import com.homegoods.tracker.data.local.entity.*
 import com.homegoods.tracker.domain.BusinessSnapshot
 import com.homegoods.tracker.domain.ClothTypeSummary
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
 import com.homegoods.tracker.ui.theme.BrandColors
+import org.json.JSONObject
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.floor
 
 @Composable
 fun ProductionScreen(
     snapshot: BusinessSnapshot,
+    draftStore: DraftStore? = null,
     onRecordSewing: (
         workerId: Long,
         clothKind: MaterialKind,
@@ -37,7 +42,8 @@ fun ProductionScreen(
         clothGivenM: Double,
         clothKgUsed: Double?,
         coversReturned: Double,
-        note: String
+        note: String,
+        businessDate: String
     ) -> Unit,
     onRecordProduction: (
         workerId: Long,
@@ -48,7 +54,8 @@ fun ProductionScreen(
         coversGiven: Double,
         cottonGivenKg: Double,
         pillowsMade: Double,
-        note: String
+        note: String,
+        businessDate: String
     ) -> Unit,
     onDeleteSewing: (Long) -> Unit,
     onDeleteProduction: (Long) -> Unit,
@@ -65,8 +72,8 @@ fun ProductionScreen(
             }
         }
         when (selectedTab) {
-            0 -> SewingTab(snapshot, cur, onRecordSewing, onDeleteSewing)
-            1 -> FillingTab(snapshot, cur, onRecordProduction, onDeleteProduction, onSaveProduct)
+            0 -> SewingTab(snapshot, cur, draftStore, onRecordSewing, onDeleteSewing)
+            1 -> FillingTab(snapshot, cur, draftStore, onRecordProduction, onDeleteProduction, onSaveProduct)
             2 -> CostingTab(snapshot, cur)
             3 -> BatchSimulatorTab(snapshot, cur)
         }
@@ -77,6 +84,7 @@ fun ProductionScreen(
 private fun SewingTab(
     snapshot: BusinessSnapshot,
     cur: String,
+    draftStore: DraftStore?,
     onRecordSewing: (
         workerId: Long,
         clothKind: MaterialKind,
@@ -86,7 +94,8 @@ private fun SewingTab(
         clothGivenM: Double,
         clothKgUsed: Double?,
         coversReturned: Double,
-        note: String
+        note: String,
+        businessDate: String
     ) -> Unit,
     onDeleteSewing: (Long) -> Unit
 ) {
@@ -94,17 +103,44 @@ private fun SewingTab(
         snapshot.workers.filter { it.role == UserRole.SEWING }.ifEmpty { snapshot.workers.filter { it.role != UserRole.OWNER } }
     }
     val madeProducts = remember(snapshot.products) { snapshot.products.filter { it.type == ProductType.MADE } }
+    val savedDraft = remember { draftStore?.loadJson("${DraftStore.KEY_MAKE}_sew") }
+    var businessDate by remember {
+        mutableStateOf(savedDraft?.optStringOrEmpty("businessDate")?.ifBlank { null } ?: LocalDate.now().toString())
+    }
     var selectedWorker by remember(sewingWorkers) { mutableStateOf(sewingWorkers.firstOrNull()) }
-    var clothKind by remember { mutableStateOf(MaterialKind.CLOTH_WHITE) }
+    var clothKind by remember {
+        mutableStateOf(
+            runCatching { MaterialKind.valueOf(savedDraft?.optStringOrEmpty("clothKind") ?: "") }
+                .getOrDefault(MaterialKind.CLOTH_WHITE)
+        )
+    }
     var selectedBatchId by remember(clothKind) { mutableStateOf<Long?>(null) }
     var targetProduct by remember(clothKind, madeProducts) {
         mutableStateOf(madeProducts.firstOrNull { (it.clothKind ?: MaterialKind.CLOTH_WHITE).normalized == clothKind })
     }
-    var coverDesc by remember { mutableStateOf("") }
-    var clothMetersText by remember { mutableStateOf("") }
-    var clothKgOverrideText by remember { mutableStateOf("") }
-    var coversText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var coverDesc by remember { mutableStateOf(savedDraft?.optStringOrEmpty("coverDesc") ?: "") }
+    var clothMetersText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("clothMetersText") ?: "") }
+    var clothKgOverrideText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("clothKgOverrideText") ?: "") }
+    var coversText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("coversText") ?: "") }
+    var note by remember { mutableStateOf(savedDraft?.optStringOrEmpty("note") ?: "") }
+
+    LaunchedEffect(businessDate, clothKind, coverDesc, clothMetersText, clothKgOverrideText, coversText, note) {
+        val hasContent = coverDesc.isNotBlank() || clothMetersText.isNotBlank() ||
+            clothKgOverrideText.isNotBlank() || coversText.isNotBlank() || note.isNotBlank()
+        if (hasContent) {
+            draftStore?.saveJson(
+                "${DraftStore.KEY_MAKE}_sew",
+                JSONObject()
+                    .put("businessDate", businessDate)
+                    .put("clothKind", clothKind.name)
+                    .put("coverDesc", coverDesc)
+                    .put("clothMetersText", clothMetersText)
+                    .put("clothKgOverrideText", clothKgOverrideText)
+                    .put("coversText", coversText)
+                    .put("note", note)
+            )
+        }
+    }
 
     val availableBatches = remember(clothKind, snapshot.costing.materialBatches) {
         snapshot.costing.materialBatchesFor(clothKind)
@@ -123,6 +159,14 @@ private fun SewingTab(
     val estMetersPerCover = if (coversReturned > 0) metersGiven / coversReturned else 0.0
     val estCoversPerKg = if (kgEquivalent > 0) coversReturned / kgEquivalent else 0.0
 
+    // WIP summary per worker
+    val wipSewing = remember(snapshot.sewingLogs) {
+        snapshot.sewingLogs
+            .filter { it.status == "GIVEN" || it.coversReturned <= 0.0 }
+            .groupBy { it.workerId }
+            .mapValues { (_, list) -> list.sumOf { it.clothGivenMeters } }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -140,11 +184,29 @@ private fun SewingTab(
                     style = MaterialTheme.typography.bodyMedium,
                     color = BrandColors.TealPrimary
                 )
+                if (wipSewing.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Text("Work in progress (held by workers)", style = MaterialTheme.typography.labelLarge)
+                    wipSewing.forEach { (workerId, meters) ->
+                        val name = snapshot.workerById(workerId)?.name ?: "Worker"
+                        MetricRow(name, "${MoneyFormatter.qty(meters)} m cloth held")
+                    }
+                }
             }
         }
         item {
             SectionCard {
-                Text("Log sewing batch", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Log sewing batch", style = MaterialTheme.typography.titleMedium)
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it }
+                    )
+                }
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     MaterialKind.clothKinds.forEachIndexed { idx, mk ->
                         SegmentedButton(
@@ -197,7 +259,7 @@ private fun SewingTab(
                     NumberInputField(clothMetersText, { clothMetersText = it }, "Cloth given", Modifier.weight(1f), suffix = "m")
                     NumberInputField(clothKgOverrideText, { clothKgOverrideText = it }, "Actual kg", Modifier.weight(1f), placeholder = MoneyFormatter.qty(kgEquivalent), suffix = "kg")
                 }
-                NumberInputField(coversText, { coversText = it }, "Covers returned", suffix = "pcs")
+                NumberInputField(coversText, { coversText = it }, "Covers returned (0 if giving only)", suffix = "pcs")
 
                 if (kgEquivalent > clothSummary.remainingKg && clothSummary.remainingKg >= 0) {
                     WarningBanner("Cloth pulled (~${MoneyFormatter.qty(kgEquivalent)} kg) exceeds remaining ${clothKind.shortName} (${MoneyFormatter.qty(clothSummary.remainingKg)} kg).")
@@ -215,6 +277,8 @@ private fun SewingTab(
                                 MetricRow("Yield", "${MoneyFormatter.qty(estMetersPerCover)} m/cover • ${MoneyFormatter.qty(estCoversPerKg)} covers/kg")
                                 MetricRow("Sewing fee earned", MoneyFormatter.birr(estSewPay, cur))
                                 MetricRow("Est. total cost per cover", MoneyFormatter.birr(estCostPerCover, cur), BrandColors.TealDark, bold = true)
+                            } else {
+                                Text("Will be recorded as work in progress (held by worker).", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -240,8 +304,10 @@ private fun SewingTab(
                             metersGiven,
                             clothKgOverrideText.toDoubleOrNull(),
                             coversReturned,
-                            note
+                            note,
+                            businessDate
                         )
+                        draftStore?.clear("${DraftStore.KEY_MAKE}_sew")
                         coverDesc = ""
                         clothMetersText = ""
                         clothKgOverrideText = ""
@@ -249,9 +315,9 @@ private fun SewingTab(
                         note = ""
                     },
                     enabled = selectedWorker != null && (metersGiven > 0 || coversReturned > 0),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Save Sewing Log") }
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(if (coversReturned > 0) "Save Sewing Log" else "Give Cloth (WIP)") }
             }
         }
         item { SectionHeader("Sewing history (${snapshot.sewingLogs.size})") }
@@ -289,6 +355,7 @@ private fun SewingTab(
 private fun FillingTab(
     snapshot: BusinessSnapshot,
     cur: String,
+    draftStore: DraftStore?,
     onRecordProduction: (
         workerId: Long,
         productId: Long,
@@ -298,7 +365,8 @@ private fun FillingTab(
         coversGiven: Double,
         cottonGivenKg: Double,
         pillowsMade: Double,
-        note: String
+        note: String,
+        businessDate: String
     ) -> Unit,
     onDeleteProduction: (Long) -> Unit,
     onSaveProduct: (ProductEntity) -> Unit
@@ -313,15 +381,36 @@ private fun FillingTab(
         snapshot.costing.materialBatchesFor(MaterialKind.COTTON)
     }
 
+    val savedDraft = remember { draftStore?.loadJson("${DraftStore.KEY_MAKE}_fill") }
+    var businessDate by remember {
+        mutableStateOf(savedDraft?.optStringOrEmpty("businessDate")?.ifBlank { null } ?: LocalDate.now().toString())
+    }
     var selectedWorker by remember(storageWorkers) { mutableStateOf(storageWorkers.firstOrNull()) }
     var selectedProduct by remember(madeProducts) { mutableStateOf(madeProducts.firstOrNull()) }
     var selectedCottonBatchId by remember { mutableStateOf<Long?>(null) }
-    var itemDesc by remember { mutableStateOf("") }
-    var pillowsText by remember { mutableStateOf("") }
-    var coversText by remember { mutableStateOf("") }
-    var cottonOverrideText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var itemDesc by remember { mutableStateOf(savedDraft?.optStringOrEmpty("itemDesc") ?: "") }
+    var pillowsText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("pillowsText") ?: "") }
+    var coversText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("coversText") ?: "") }
+    var cottonOverrideText by remember { mutableStateOf(savedDraft?.optStringOrEmpty("cottonOverrideText") ?: "") }
+    var note by remember { mutableStateOf(savedDraft?.optStringOrEmpty("note") ?: "") }
     var editingRecipeProduct by remember { mutableStateOf<ProductEntity?>(null) }
+
+    LaunchedEffect(businessDate, itemDesc, pillowsText, coversText, cottonOverrideText, note) {
+        val hasContent = itemDesc.isNotBlank() || pillowsText.isNotBlank() ||
+            coversText.isNotBlank() || cottonOverrideText.isNotBlank() || note.isNotBlank()
+        if (hasContent) {
+            draftStore?.saveJson(
+                "${DraftStore.KEY_MAKE}_fill",
+                JSONObject()
+                    .put("businessDate", businessDate)
+                    .put("itemDesc", itemDesc)
+                    .put("pillowsText", pillowsText)
+                    .put("coversText", coversText)
+                    .put("cottonOverrideText", cottonOverrideText)
+                    .put("note", note)
+            )
+        }
+    }
 
     val pillowsMade = pillowsText.toDoubleOrNull() ?: 0.0
     val stdKgPerUnit = selectedProduct?.cottonKgPerUnit?.takeIf { it > 0.0 } ?: 0.5
@@ -339,6 +428,15 @@ private fun FillingTab(
     val estUnitCost = if (pillowsMade > 0) totalBatchCost / pillowsMade else 0.0
     val estProfit = if (pillowsMade > 0 && selectedProduct != null) (pillowsMade * selectedProduct!!.sellingPrice) - totalBatchCost else 0.0
 
+    val wipFilling = remember(snapshot.productionLogs) {
+        snapshot.productionLogs
+            .filter { it.status == "GIVEN" || it.pillowsMade <= 0.0 }
+            .groupBy { it.workerId }
+            .mapValues { (_, list) ->
+                list.sumOf { it.coversGiven } to list.sumOf { it.cottonGivenKg }
+            }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -351,15 +449,33 @@ private fun FillingTab(
                     Text("Cotton: ${MoneyFormatter.qty(snapshot.costing.cottonInHandKg)} kg", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Finished pillows automatically enter ${snapshot.settings.storageName} & pull fixed kg per pillow type.",
+                    "Finished pillows enter ${snapshot.settings.storageName} & pull fixed kg per pillow type.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (wipFilling.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Text("Work in progress (held by workers)", style = MaterialTheme.typography.labelLarge)
+                    wipFilling.forEach { (workerId, pair) ->
+                        val name = snapshot.workerById(workerId)?.name ?: "Worker"
+                        MetricRow(name, "${MoneyFormatter.qty(pair.first)} covers • ${MoneyFormatter.qty(pair.second)} kg cotton")
+                    }
+                }
             }
         }
         item {
             SectionCard {
-                Text("Log pillow filling", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Log pillow filling", style = MaterialTheme.typography.titleMedium)
+                    BusinessDatePickerButton(
+                        businessDate = businessDate,
+                        onDateSelected = { businessDate = it }
+                    )
+                }
                 DropdownPickerField(
                     label = "Pillow filling worker",
                     selectedText = selectedWorker?.let {
@@ -371,7 +487,6 @@ private fun FillingTab(
                     onSelected = { selectedWorker = it }
                 )
 
-                // Pillow type picker + inline Edit fixed cotton kg!
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -439,9 +554,9 @@ private fun FillingTab(
                     val isWaste = varianceKg > 0
                     WarningBanner(
                         text = if (isWaste) {
-                            "Over-pull: +${MoneyFormatter.qty(varianceKg)} kg above fixed recipe (~${MoneyFormatter.birr(varianceKg * cottonRate, cur)} extra cotton)."
+                            "Over-pull: +${MoneyFormatter.qty(varianceKg)} kg above recipe (${MoneyFormatter.birr(varianceKg * cottonRate, cur)} extra cotton)."
                         } else {
-                            "Under-pull: ${MoneyFormatter.qty(-varianceKg)} kg saved below fixed recipe!"
+                            "Under-pull: ${MoneyFormatter.qty(-varianceKg)} kg saved (${MoneyFormatter.birr(-varianceKg * cottonRate, cur)} saved)."
                         },
                         isError = isWaste
                     )
@@ -458,7 +573,10 @@ private fun FillingTab(
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             MetricRow("Making pay earned", MoneyFormatter.birr(makingFee, cur))
-                            MetricRow("Cotton cost (${MoneyFormatter.qty(actualCottonKg)} kg)", MoneyFormatter.birr(actualCottonKg * cottonRate, cur))
+                            MetricRow(
+                                "Cotton cost (${MoneyFormatter.qty(actualCottonKg)} kg)",
+                                if (cottonRate > 0) MoneyFormatter.birr(actualCottonKg * cottonRate, cur) else "Needs cotton price"
+                            )
                             MetricRow("Cost per pillow", MoneyFormatter.birr(estUnitCost, cur), BrandColors.TealDark, bold = true)
                             MetricRow(
                                 "Est. profit at ${MoneyFormatter.birr(selectedProduct?.sellingPrice ?: 0.0, cur)}",
@@ -491,8 +609,10 @@ private fun FillingTab(
                             coversGiven,
                             actualCottonKg,
                             pillowsMade,
-                            note
+                            note,
+                            businessDate
                         )
+                        draftStore?.clear("${DraftStore.KEY_MAKE}_fill")
                         itemDesc = ""
                         pillowsText = ""
                         coversText = ""
@@ -500,9 +620,9 @@ private fun FillingTab(
                         note = ""
                     },
                     enabled = selectedWorker != null && selectedProduct != null && (coversGiven > 0 || pillowsMade > 0),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Save Production Log") }
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(if (pillowsMade > 0) "Save Production Log" else "Give Materials (WIP)") }
             }
         }
         item { SectionHeader("Production history (${snapshot.productionLogs.size})") }
@@ -512,6 +632,9 @@ private fun FillingTab(
             val expKg = if (p.expectedCottonKg > 0) p.expectedCottonKg else p.pillowsMade * p.standardCottonKgPerUnit
             val varKg = if (expKg > 0) p.cottonGivenKg - expKg else 0.0
             val cBatch = p.cottonBatchId?.let { snapshot.materialById(it)?.batchNumber }?.takeIf { it.isNotBlank() }
+            val batchCostPerKg = p.cottonBatchId?.let { bid ->
+                snapshot.costing.materialBatches.firstOrNull { it.purchase.id == bid }?.unitCost
+            } ?: snapshot.costing.latestCottonCostPerKg
             SectionCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -524,8 +647,9 @@ private fun FillingTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (abs(varKg) > 0.05) {
+                            val birrVar = if (batchCostPerKg > 0) " (${MoneyFormatter.birr(abs(varKg) * batchCostPerKg, cur)})" else ""
                             StatusPill(
-                                text = "Cotton variance ${if (varKg > 0) "+" else ""}${MoneyFormatter.qty(varKg)} kg",
+                                text = "Cotton variance ${if (varKg > 0) "+" else ""}${MoneyFormatter.qty(varKg)} kg$birrVar",
                                 textColor = if (varKg > 0) BrandColors.AlertRed else BrandColors.ProfitGreen,
                                 backgroundColor = if (varKg > 0) BrandColors.AlertRedBg else BrandColors.ProfitGreenBg
                             )

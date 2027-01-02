@@ -393,7 +393,8 @@ class MainViewModel @Inject constructor(
         clothGivenMeters: Double,
         clothKgUsed: Double?,
         coversReturned: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         viewModelScope.launch {
             repository.recordSewing(
@@ -405,7 +406,8 @@ class MainViewModel @Inject constructor(
                 clothGivenMeters = clothGivenMeters,
                 clothKgUsed = clothKgUsed,
                 coversReturned = coversReturned,
-                note = note
+                note = note,
+                businessDate = businessDate
             )
             _message.emit(AppUiMessage.Info("Sewing batch saved"))
         }
@@ -420,7 +422,8 @@ class MainViewModel @Inject constructor(
         coversGiven: Double,
         cottonGivenKg: Double,
         pillowsMade: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         viewModelScope.launch {
             repository.recordProduction(
@@ -432,7 +435,8 @@ class MainViewModel @Inject constructor(
                 coversGiven = coversGiven,
                 cottonGivenKg = cottonGivenKg,
                 pillowsMade = pillowsMade,
-                note = note
+                note = note,
+                businessDate = businessDate
             )
             _message.emit(AppUiMessage.Info("Pillow production saved"))
         }
