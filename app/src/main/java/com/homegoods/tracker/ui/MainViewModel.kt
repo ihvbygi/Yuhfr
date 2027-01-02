@@ -2,6 +2,7 @@ package com.homegoods.tracker.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.homegoods.tracker.data.local.DraftStore
 import com.homegoods.tracker.data.local.PinHasher
 import com.homegoods.tracker.data.local.SessionManager
 import com.homegoods.tracker.data.local.entity.*
@@ -11,6 +12,7 @@ import com.homegoods.tracker.data.repository.SyncStatus
 import com.homegoods.tracker.domain.BusinessSnapshot
 import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
+import com.homegoods.tracker.domain.RecalculationImpact
 import com.homegoods.tracker.domain.ReceiptFormatter
 import com.homegoods.tracker.domain.ReceiptLineItem
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,7 +30,8 @@ sealed interface AppUiMessage {
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val repository: BusinessRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    val draftStore: DraftStore
 ) : ViewModel() {
 
     val snapshot: StateFlow<BusinessSnapshot?> = repository.snapshot
@@ -518,6 +521,46 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             repository.updateRecord(record)
             _message.emit(AppUiMessage.Info("Changes saved"))
+        }
+    }
+
+    /**
+     * Previews the recalculation impact of updating a record before committing to the DB (Problem 9).
+     */
+    fun previewRecalculationForEdit(
+        editedRecord: Any,
+        correctedPurchaseBatchIds: Set<Long> = emptySet(),
+        onResult: (RecalculationImpact) -> Unit
+    ) {
+        viewModelScope.launch {
+            val impact = repository.previewRecalculation(
+                preserveSavedCosts = correctedPurchaseBatchIds.isEmpty(),
+                correctedPurchaseBatchIds = correctedPurchaseBatchIds,
+                overrideRecord = editedRecord
+            )
+            onResult(impact)
+        }
+    }
+
+    /**
+     * Saves an edited record and applies FIFO recalculation atomically, logging to edit_history.
+     */
+    fun updateRecordWithRecalc(
+        record: Any,
+        correctedPurchaseBatchIds: Set<Long> = emptySet()
+    ) {
+        viewModelScope.launch {
+            repository.updateRecord(record)
+            val impact = repository.applyRecalculation(
+                preserveSavedCosts = correctedPurchaseBatchIds.isEmpty(),
+                correctedPurchaseBatchIds = correctedPurchaseBatchIds
+            )
+            val msg = if (impact.affectedSalesCount > 0) {
+                "Saved • ${impact.summaryMessage()}"
+            } else {
+                "Changes saved"
+            }
+            _message.emit(AppUiMessage.Info(msg))
         }
     }
 

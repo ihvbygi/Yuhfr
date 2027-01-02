@@ -847,19 +847,26 @@ class BusinessRepository @Inject constructor(
     suspend fun previewRecalculation(
         preserveSavedCosts: Boolean = true,
         correctedPurchaseBatchIds: Set<Long> = emptySet(),
-        recalculateSavedSaleIds: Set<Long> = emptySet()
+        recalculateSavedSaleIds: Set<Long> = emptySet(),
+        overrideRecord: Any? = null
     ): RecalculationImpact = withContext(Dispatchers.IO) {
         val products = db.productDao().getAll()
         val recipeVersions = products.flatMap { db.recipeVersionDao().forProduct(it.id) }
+        val materials = db.materialDao().getAll().map { if (overrideRecord is MaterialPurchaseEntity && it.id == overrideRecord.id) overrideRecord else it }
+        val purchases = db.purchaseDao().getAll().map { if (overrideRecord is ProductPurchaseEntity && it.id == overrideRecord.id) overrideRecord else it }
+        val sewingLogs = db.sewingDao().getAll().map { if (overrideRecord is SewingEntity && it.id == overrideRecord.id) overrideRecord else it }
+        val productionLogs = db.productionDao().getAll().map { if (overrideRecord is ProductionEntity && it.id == overrideRecord.id) overrideRecord else it }
+        val sales = db.saleDao().getAll().map { if (overrideRecord is SaleEntity && it.id == overrideRecord.id) overrideRecord else it }
+        val adjustments = db.adjustmentDao().getAll().map { if (overrideRecord is AdjustmentEntity && it.id == overrideRecord.id) overrideRecord else it }
         RecalculationEngine.recompute(
-            materials = db.materialDao().getAll(),
-            purchases = db.purchaseDao().getAll(),
-            sewingLogs = db.sewingDao().getAll(),
-            productionLogs = db.productionDao().getAll(),
-            sales = db.saleDao().getAll(),
+            materials = materials,
+            purchases = purchases,
+            sewingLogs = sewingLogs,
+            productionLogs = productionLogs,
+            sales = sales,
             products = products,
             recipeVersions = recipeVersions,
-            adjustments = db.adjustmentDao().getAll(),
+            adjustments = adjustments,
             preserveSavedCosts = preserveSavedCosts,
             correctedPurchaseBatchIds = correctedPurchaseBatchIds,
             recalculateSavedSaleIds = recalculateSavedSaleIds
