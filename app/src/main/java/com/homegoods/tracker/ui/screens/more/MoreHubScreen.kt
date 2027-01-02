@@ -25,6 +25,9 @@ import com.homegoods.tracker.domain.Categories
 import com.homegoods.tracker.domain.LocationCodes
 import com.homegoods.tracker.domain.MoneyFormatter
 import com.homegoods.tracker.ui.components.*
+import androidx.compose.ui.platform.LocalContext
+import com.homegoods.tracker.domain.DashboardPeriod
+import com.homegoods.tracker.domain.ReportExporter
 import com.homegoods.tracker.ui.theme.BrandColors
 import java.time.LocalDate
 import kotlin.math.abs
@@ -36,6 +39,7 @@ enum class MoreSection(val title: String) {
     EXPENSES("Expenses"),
     PRODUCTS("Products & Pillow Types"),
     CLOSINGS("Daily Closings & Handovers"),
+    REPORTS("Reports (CSV & PDF)"),
     SETTINGS("Settings & Backup")
 }
 
@@ -87,6 +91,7 @@ fun MoreHubScreen(
             MoreSection.EXPENSES -> ExpensesSection(snapshot, cur, onRecordExpense, onDeleteExpense)
             MoreSection.PRODUCTS -> ProductsCatalogSection(snapshot, cur, onSaveProduct)
             MoreSection.CLOSINGS -> ClosingsAuditSection(snapshot, cur, onMarkClosingHandedOver)
+            MoreSection.REPORTS -> ReportsSection(snapshot, cur)
             MoreSection.SETTINGS -> SettingsSection(
                 snapshot = snapshot,
                 syncStatus = syncStatus,
@@ -115,6 +120,7 @@ private fun HubMenu(
         Triple(MoreSection.EXPENSES, Icons.Filled.ReceiptLong, "Total recorded: ${MoneyFormatter.birr(dash.expensesTotal, cur)}"),
         Triple(MoreSection.PRODUCTS, Icons.Filled.Category, "${snapshot.products.size} items • edit pillow cotton kg & prices"),
         Triple(MoreSection.CLOSINGS, Icons.Filled.FactCheck, "${snapshot.dailyClosings.size} closings • ${dash.pendingHandoverCount} Shop 1 pending"),
+        Triple(MoreSection.REPORTS, Icons.Filled.Assessment, "By day, week, month, item & shop (CSV / PDF)"),
         Triple(MoreSection.SETTINGS, Icons.Filled.Settings, "Shops, cloth m/kg, optional PIN lock, exports")
     )
 
@@ -993,3 +999,103 @@ private fun SettingsSection(
         )
     }
 }
+
+@Composable
+private fun ReportsSection(
+    snapshot: BusinessSnapshot,
+    cur: String
+) {
+    val context = LocalContext.current
+    var period by remember { mutableStateOf(DashboardPeriod.WEEK) }
+    val dash = snapshot.dashboardFor(period)
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                DashboardPeriod.entries.forEachIndexed { idx, p ->
+                    SegmentedButton(
+                        selected = period == p,
+                        onClick = { period = p },
+                        shape = SegmentedButtonDefaults.itemShape(idx, DashboardPeriod.entries.size)
+                    ) { Text(p.label, maxLines = 1) }
+                }
+            }
+        }
+        item {
+            SectionCard {
+                SectionHeader("Summary • ${period.label}")
+                MetricRow("Sales", MoneyFormatter.birr(dash.salesTotal, cur), bold = true)
+                MetricRow("COGS", MoneyFormatter.birr(dash.costOfGoodsSold, cur))
+                MetricRow("Expenses", MoneyFormatter.birr(dash.expensesTotal, cur))
+                MetricRow("Shop worker pay", MoneyFormatter.birr(dash.shopWorkerPayTotal, cur))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                MetricRow(
+                    "Net profit",
+                    "${MoneyFormatter.birr(dash.netProfit, cur)} (${MoneyFormatter.pct(dash.profitMarginPercent)})",
+                    if (dash.netProfit >= 0) BrandColors.ProfitGreen else BrandColors.AlertRed,
+                    bold = true
+                )
+            }
+        }
+        item {
+            SectionCard {
+                SectionHeader("By shop")
+                dash.locationStats.forEach { loc ->
+                    MetricRow(
+                        snapshot.locationName(loc.locationCode),
+                        "Sales ${MoneyFormatter.birr(loc.sales, cur)} • Net ${MoneyFormatter.birr(loc.net, cur)}"
+                    )
+                }
+            }
+        }
+        item {
+            SectionCard {
+                SectionHeader("Share / export")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val csv = ReportExporter.buildCsvReport(snapshot, period)
+                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "${snapshot.settings.businessName} Report (${period.label})")
+                                putExtra(android.content.Intent.EXTRA_TEXT, csv)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(intent, "Share CSV Report"))
+                        },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Share CSV") }
+                    OutlinedButton(
+                        onClick = {
+                            val res = runCatching {
+                                val file = ReportExporter.generatePdfFile(context, snapshot, period)
+                                statusMsg = "PDF saved: ${file.name}"
+                                val summary = ReportExporter.buildTextSummary(snapshot, period)
+                                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "${snapshot.settings.businessName} PDF Report (${period.label})")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, summary)
+                                }
+                                context.startActivity(android.content.Intent.createChooser(intent, "Share Report Summary"))
+                            }
+                            if (res.isFailure) {
+                                statusMsg = "PDF export failed: ${res.exceptionOrNull()?.message}"
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Export PDF") }
+                }
+                statusMsg?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
