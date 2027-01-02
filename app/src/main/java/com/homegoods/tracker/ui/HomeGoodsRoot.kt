@@ -86,7 +86,19 @@ private fun HomeGoodsRootContent(
 
     LaunchedEffect(Unit) {
         viewModel.message.collect { msg ->
-            snackbarHostState.showSnackbar(msg.text)
+            when (msg) {
+                is AppUiMessage.UndoSale -> {
+                    val res = snackbarHostState.showSnackbar(
+                        message = msg.text,
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        viewModel.undoSales(msg.saleIds)
+                    }
+                }
+                else -> snackbarHostState.showSnackbar(msg.text)
+            }
         }
     }
 

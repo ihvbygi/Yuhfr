@@ -25,6 +25,7 @@ sealed interface AppUiMessage {
     val text: String
     data class Info(override val text: String) : AppUiMessage
     data class Error(override val text: String) : AppUiMessage
+    data class UndoSale(override val text: String, val saleIds: List<Long>) : AppUiMessage
 }
 
 @HiltViewModel
@@ -159,7 +160,21 @@ class MainViewModel @Inject constructor(
                 footer = snap.settings.receiptFooter
             )
             _lastReceiptText.value = receipt
-            _message.emit(AppUiMessage.Info("Saved ${savedSales.size} item(s) • $receiptNo"))
+            _message.emit(
+                AppUiMessage.UndoSale(
+                    text = "Saved ${savedSales.size} item(s) • $receiptNo",
+                    saleIds = savedSales.map { it.id }
+                )
+            )
+        }
+    }
+
+    fun undoSales(saleIds: List<Long>) {
+        if (saleIds.isEmpty()) return
+        viewModelScope.launch {
+            saleIds.forEach { repository.deleteSale(it) }
+            _lastReceiptText.value = null
+            _message.emit(AppUiMessage.Info("Sale undone (${saleIds.size} item(s) removed)"))
         }
     }
 
