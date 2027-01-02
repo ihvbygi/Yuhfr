@@ -567,9 +567,9 @@ private fun FillingTab(
                 Button(onClick = {
                     val updated = prod.copy(
                         clothKind = clothChoice,
-                        cottonKgPerUnit = kgText.toDoubleOrNull()?.takeIf { it > 0 } ?: prod.cottonKgPerUnit,
-                        metersPerCover = metersText.toDoubleOrNull()?.takeIf { it > 0 } ?: prod.metersPerCover,
-                        sellingPrice = sellText.toDoubleOrNull()?.takeIf { it >= 0 } ?: prod.sellingPrice
+                        cottonGramsPerUnit = kgText.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.kgToGrams(it) } ?: prod.cottonGramsPerUnit,
+                        mmPerCover = metersText.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } ?: prod.mmPerCover,
+                        sellingPriceSantim = sellText.toDoubleOrNull()?.takeIf { it >= 0 }?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) } ?: prod.sellingPriceSantim
                     )
                     onSaveProduct(updated)
                     selectedProduct = updated

@@ -38,13 +38,11 @@ fun HomeScreen(
     onNavigateWorkers: () -> Unit,
     onNavigateClosings: () -> Unit,
     onMarkClosingHandedOver: (Long, Boolean) -> Unit,
-    onShareShop1Summary: () -> Unit,
-    onLoadSampleData: () -> Unit
+    onShareShop1Summary: () -> Unit
 ) {
     val cur = snapshot.settings.currencySymbol
     var period by remember { mutableStateOf(DashboardPeriod.TODAY) }
     val dash = snapshot.dashboardFor(period)
-    val hasAnyTransactions = snapshot.sales.isNotEmpty() || snapshot.purchases.isNotEmpty() || snapshot.materials.isNotEmpty()
 
     val shop1Stat = dash.locationStats.firstOrNull { it.locationCode == LocationCodes.SHOP_1 }
     val shop2Stat = dash.locationStats.firstOrNull { it.locationCode == LocationCodes.SHOP_2 }
@@ -88,43 +86,6 @@ fun HomeScreen(
                         onClick = { period = p },
                         shape = SegmentedButtonDefaults.itemShape(idx, DashboardPeriod.entries.size)
                     ) { Text(p.label, maxLines = 1) }
-                }
-            }
-        }
-
-        // First-run sample data banner
-        if (!hasAnyTransactions) {
-            item {
-                SectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Ready to track Shop 1, Shop 2 & Pillows",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                "Start recording right away, or load realistic batches (White Abujedi, Color Cherke, 2,000 kg cotton, 2 pillow types) to explore all math & charts.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onLoadSampleData,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Load Sample Batches & Sales")
-                    }
                 }
             }
         }

@@ -1,21 +1,20 @@
 package com.homegoods.tracker.data.repository
 
-import android.content.ContentValues
-import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.homegoods.tracker.data.local.AppDatabase
 import com.homegoods.tracker.data.local.PinHasher
 import com.homegoods.tracker.data.local.entity.*
+import com.homegoods.tracker.data.local.migration.BackupManager
+import com.homegoods.tracker.data.local.migration.BackupPreview
+import com.homegoods.tracker.data.local.migration.V3Conversion
 import com.homegoods.tracker.domain.BusinessEngine
 import com.homegoods.tracker.domain.BusinessSnapshot
 import com.homegoods.tracker.domain.LocationCodes
+import com.homegoods.tracker.domain.Units
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,6 +32,16 @@ data class SaleDraftLine(
     val unitPrice: Double,
     val unitCostOverride: Double? = null,
     val lineDiscount: Double = 0.0
+)
+
+/**
+ * Legacy v3 starter item that has zero referencing transactions.
+ * Never deleted automatically — surfaced so the owner can choose what to keep or delete.
+ */
+data class UnusedStarterItem(
+    val kind: String, // "WORKER" | "PRODUCT" | "PARTY"
+    val id: Long,
+    val name: String
 )
 
 @Singleton
@@ -120,588 +129,84 @@ class BusinessRepository @Inject constructor(
         return active.firstOrNull { it.role == UserRole.OWNER } ?: active.firstOrNull()
     }
 
+    /**
+     * Clean first-run setup: keeps only the singleton settings row and the Owner record.
+     * No fake workers, products, prices, customers, or suppliers are seeded.
+     * Existing data from older versions is never deleted.
+     */
     suspend fun ensureSeeded() {
         if (db.settingsDao().getSettings() == null) {
             db.settingsDao().upsert(AppSettingsEntity())
         }
-        if (db.workerDao().getActive().isEmpty()) {
-            fun makeWorker(
-                name: String,
-                role: UserRole,
-                loc: String?,
-                rate: Double,
-                salary: Double,
-                pin: String
-            ): WorkerEntity {
-                val salt = PinHasher.generateSalt()
-                return WorkerEntity(
-                    name = name,
-                    role = role,
-                    assignedLocation = loc,
-                    ratePerPiece = rate,
-                    baseMonthlySalary = salary,
-                    monthsWorked = if (role == UserRole.SHOP) 1.0 else 0.0,
-                    pinHash = PinHasher.hash(pin, salt),
-                    pinSalt = salt
-                )
-            }
-            db.workerDao().insertAll(
-                listOf(
-                    makeWorker("Owner", UserRole.OWNER, LocationCodes.SHOP_2, 0.0, 0.0, "1234"),
-                    makeWorker("Son (Shop 1)", UserRole.SHOP, LocationCodes.SHOP_1, 0.0, 0.0, "2222"),
-                    makeWorker("Shop 1 worker", UserRole.SHOP, LocationCodes.SHOP_1, 0.0, 4000.0, "3333"),
-                    makeWorker("Pillow worker 1", UserRole.STORAGE, LocationCodes.STORAGE, 8.0, 0.0, "4444"),
-                    makeWorker("Pillow worker 2", UserRole.STORAGE, LocationCodes.STORAGE, 8.0, 0.0, "5555"),
-                    makeWorker("Sewing worker", UserRole.SEWING, LocationCodes.STORAGE, 10.0, 0.0, "6666")
-                )
-            )
-        }
-        if (db.productDao().getAll().isEmpty()) {
-            db.productDao().insertAll(
-                listOf(
-                    ProductEntity(
-                        name = "White Abujedi Pillow",
-                        description = "Standard white cherk cotton pillow (Type A)",
-                        category = "Pillow",
-                        type = ProductType.MADE,
-                        sellingPrice = 350.0,
-                        lowStockLevel = 15.0,
-                        shop1TargetQty = 20.0,
-                        shop2TargetQty = 15.0,
-                        cottonKgPerUnit = 0.5,
-                        clothKind = MaterialKind.CLOTH_WHITE,
-                        metersPerCover = 0.5
-                    ),
-                    ProductEntity(
-                        name = "Color Cherke Pillow",
-                        description = "Heavy color cherke cotton pillow (Type B)",
-                        category = "Pillow",
-                        type = ProductType.MADE,
-                        sellingPrice = 480.0,
-                        lowStockLevel = 12.0,
-                        shop1TargetQty = 15.0,
-                        shop2TargetQty = 12.0,
-                        cottonKgPerUnit = 0.8,
-                        clothKind = MaterialKind.CLOTH_COLOR,
-                        metersPerCover = 0.55
-                    ),
-                    ProductEntity(
-                        name = "Mattress",
-                        description = "Foam mattress (various sizes)",
-                        category = "Mattress",
-                        type = ProductType.BOUGHT,
-                        sellingPrice = 4500.0,
-                        lowStockLevel = 3.0,
-                        shop1TargetQty = 3.0,
-                        shop2TargetQty = 2.0
-                    ),
-                    ProductEntity(
-                        name = "Floor cover (Mushema)",
-                        description = "Durable washable floor cover",
-                        category = "Floor cover",
-                        type = ProductType.BOUGHT,
-                        sellingPrice = 1200.0,
-                        lowStockLevel = 5.0,
-                        shop1TargetQty = 6.0,
-                        shop2TargetQty = 6.0
-                    ),
-                    ProductEntity(
-                        name = "Bed cover",
-                        description = "Double/king decorative bed cover",
-                        category = "Bed cover",
-                        type = ProductType.BOUGHT,
-                        sellingPrice = 1800.0,
-                        lowStockLevel = 5.0,
-                        shop1TargetQty = 5.0,
-                        shop2TargetQty = 5.0
-                    )
-                )
-            )
-        }
-        if (db.partyDao().getAll().isEmpty()) {
-            db.partyDao().insertAll(
-                listOf(
-                    PartyEntity(name = "Abebe", type = PartyType.CUSTOMER, phone = "0911000001"),
-                    PartyEntity(name = "Mattress supplier", type = PartyType.SUPPLIER),
-                    PartyEntity(name = "Cloth supplier", type = PartyType.SUPPLIER),
-                    PartyEntity(name = "Cotton supplier", type = PartyType.SUPPLIER)
+        val active = db.workerDao().getActive()
+        if (active.none { it.role == UserRole.OWNER }) {
+            db.workerDao().insert(
+                WorkerEntity(
+                    name = "Owner",
+                    role = UserRole.OWNER,
+                    workerKind = V3Conversion.WORKER_KIND_OWNER,
+                    assignedLocation = LocationCodes.SHOP_2,
+                    ratePerPieceSantim = 0L,
+                    baseMonthlySalarySantim = 0L,
+                    pinHash = "",
+                    pinSalt = ""
                 )
             )
         }
     }
 
-    suspend fun loadSampleTransactions() {
-        ensureSeeded()
-        val now = System.currentTimeMillis()
-        val today = LocalDate.now()
-        val zone = ZoneId.systemDefault()
-        fun daysAgo(days: Long): Long =
-            today.minusDays(days).atStartOfDay(zone).toInstant().toEpochMilli() + 40_000_000L
-
+    /**
+     * Lists legacy v3 starter rows that are not referenced by any transaction so the owner
+     * can review and decide whether to keep or remove them. Deletes nothing.
+     */
+    suspend fun findUnusedStarterItems(): List<UnusedStarterItem> = withContext(Dispatchers.IO) {
+        val workers = db.workerDao().getAll()
         val products = db.productDao().getAll()
-        val workers = db.workerDao().getActive()
         val parties = db.partyDao().getAll()
+        val sales = db.saleDao().getAll()
+        val materials = db.materialDao().getAll()
+        val purchases = db.purchaseDao().getAll()
+        val sewing = db.sewingDao().getAll()
+        val production = db.productionDao().getAll()
+        val transfers = db.transferDao().getAll()
+        val adjustments = db.adjustmentDao().getAll()
+        val debtPayments = db.debtPaymentDao().getAll()
+        val workerPays = db.workerPayDao().getAll()
+        val closings = db.dailyCashClosingDao().getAll()
 
-        val whitePillow = products.firstOrNull { it.name.contains("Abujedi", ignoreCase = true) }
-            ?: products.firstOrNull { it.type == ProductType.MADE }
-            ?: return
-        val colorPillow = products.firstOrNull { it.name.contains("Cherke", ignoreCase = true) } ?: whitePillow
-        val mattress = products.firstOrNull { it.name == "Mattress" } ?: return
-        val floorCover = products.firstOrNull { it.name.contains("Floor cover") }
-        val bedCover = products.firstOrNull { it.name == "Bed cover" }
-
-        val sewingWorker = workers.firstOrNull { it.role == UserRole.SEWING } ?: workers.first()
-        val storageWorker1 = workers.firstOrNull { it.role == UserRole.STORAGE } ?: workers.first()
-        val shopWorker1 = workers.firstOrNull { it.role == UserRole.SHOP && it.assignedLocation == LocationCodes.SHOP_1 } ?: workers.first()
-        val owner = workers.firstOrNull { it.role == UserRole.OWNER } ?: workers.first()
-
-        val abebe = parties.firstOrNull { it.name == "Abebe" }
-        val matSup = parties.firstOrNull { it.name == "Mattress supplier" }
-        val clothSup = parties.firstOrNull { it.name == "Cloth supplier" }
-        val cottonSup = parties.firstOrNull { it.name == "Cotton supplier" }
-
-        // Bulk Cloth Batches (bought in kg, sewn in meters!)
-        val whiteBatch1 = db.materialDao().insert(
-            MaterialPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("CLW", 0, daysAgo(6)),
-                dateEpochMillis = daysAgo(6),
-                materialKind = MaterialKind.CLOTH_WHITE,
-                description = "White Abujedi bale - Grade A",
-                qty = 30.0,
-                purchaseUnit = "kg",
-                metersPerKg = 4.0,
-                totalMetersEstimate = 120.0,
-                totalCost = 6600.0, // 220 Br/kg
-                supplierId = clothSup?.id,
-                paidNow = 6600.0,
-                note = "30 kg = ~120 m"
-            )
-        )
-        val whiteBatch2 = db.materialDao().insert(
-            MaterialPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("CLW", 1, daysAgo(2)),
-                dateEpochMillis = daysAgo(2),
-                materialKind = MaterialKind.CLOTH_WHITE,
-                description = "White Abujedi bale - price up",
-                qty = 20.0,
-                purchaseUnit = "kg",
-                metersPerKg = 4.0,
-                totalMetersEstimate = 80.0,
-                totalCost = 4900.0, // 245 Br/kg (+11.4%)
-                supplierId = clothSup?.id,
-                paidNow = 4900.0,
-                note = "New batch price"
-            )
-        )
-        val colorBatch1 = db.materialDao().insert(
-            MaterialPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("CLC", 0, daysAgo(5)),
-                dateEpochMillis = daysAgo(5),
-                materialKind = MaterialKind.CLOTH_COLOR,
-                description = "Color Cherke striped floral",
-                qty = 25.0,
-                purchaseUnit = "kg",
-                metersPerKg = 3.5,
-                totalMetersEstimate = 87.5,
-                totalCost = 7000.0, // 280 Br/kg
-                supplierId = clothSup?.id,
-                paidNow = 5000.0,
-                note = "2000 Br credit"
-            )
-        )
-        // High-kilo Cotton Batches (shows time-varying cost & batch profit!)
-        val cottonBatch1 = db.materialDao().insert(
-            MaterialPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("COT", 0, daysAgo(6)),
-                dateEpochMillis = daysAgo(6),
-                materialKind = MaterialKind.COTTON,
-                description = "Clean bulk cotton bale #1",
-                qty = 2000.0,
-                purchaseUnit = "kg",
-                totalCost = 200000.0, // 100 Br/kg
-                supplierId = cottonSup?.id,
-                paymentMethod = PaymentMethod.BANK,
-                paidNow = 175000.0,
-                note = "25,000 Br supplier balance"
-            )
-        )
-        db.materialDao().insert(
-            MaterialPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("COT", 1, daysAgo(1)),
-                dateEpochMillis = daysAgo(1),
-                materialKind = MaterialKind.COTTON,
-                description = "Premium white cotton bale #2",
-                qty = 500.0,
-                purchaseUnit = "kg",
-                totalCost = 56000.0, // 112 Br/kg (+12%)
-                supplierId = cottonSup?.id,
-                paymentMethod = PaymentMethod.TELEBIRR,
-                paidNow = 56000.0,
-                note = "Second batch at higher price"
-            )
-        )
-
-        // Sewing logs (meters drawn from kg batches -> pillow covers!)
-        db.sewingDao().insert(
-            SewingEntity(
-                dateEpochMillis = daysAgo(5),
-                workerId = sewingWorker.id,
-                clothKind = MaterialKind.CLOTH_WHITE,
-                clothBatchId = whiteBatch1,
-                productId = whitePillow.id,
-                coverDescription = "Standard white Abujedi covers",
-                clothGivenMeters = 50.0,
-                coversReturned = 100.0,
-                ratePerPieceUsed = sewingWorker.ratePerPiece.takeIf { it > 0 } ?: 10.0,
-                note = "0.5 m per cover"
-            )
-        )
-        db.sewingDao().insert(
-            SewingEntity(
-                dateEpochMillis = daysAgo(4),
-                workerId = sewingWorker.id,
-                clothKind = MaterialKind.CLOTH_COLOR,
-                clothBatchId = colorBatch1,
-                productId = colorPillow.id,
-                coverDescription = "Color Cherke thick covers",
-                clothGivenMeters = 44.0,
-                coversReturned = 80.0,
-                ratePerPieceUsed = sewingWorker.ratePerPiece.takeIf { it > 0 } ?: 10.0,
-                note = "0.55 m per cover"
-            )
-        )
-
-        // Pillow filling logs (fixed kg per pillow type + slight variance sample!)
-        db.productionDao().insert(
-            ProductionEntity(
-                dateEpochMillis = daysAgo(4),
-                workerId = storageWorker1.id,
-                productId = whitePillow.id,
-                itemDescription = "Type A White Abujedi",
-                cottonBatchId = cottonBatch1,
-                clothBatchId = whiteBatch1,
-                coversGiven = 80.0,
-                cottonGivenKg = 40.0, // Exact: 80 * 0.5
-                standardCottonKgPerUnit = 0.5,
-                expectedCottonKg = 40.0,
-                pillowsMade = 80.0,
-                ratePerPieceUsed = storageWorker1.ratePerPiece.takeIf { it > 0 } ?: 8.0,
-                note = "Exact 0.5 kg per pillow"
-            )
-        )
-        db.productionDao().insert(
-            ProductionEntity(
-                dateEpochMillis = daysAgo(3),
-                workerId = storageWorker1.id,
-                productId = colorPillow.id,
-                itemDescription = "Type B Heavy Color Cherke",
-                cottonBatchId = cottonBatch1,
-                clothBatchId = colorBatch1,
-                coversGiven = 60.0,
-                cottonGivenKg = 49.5, // Expected: 60 * 0.8 = 48.0 (+1.5 kg variance!)
-                standardCottonKgPerUnit = 0.8,
-                expectedCottonKg = 48.0,
-                pillowsMade = 60.0,
-                ratePerPieceUsed = storageWorker1.ratePerPiece.takeIf { it > 0 } ?: 8.0,
-                note = "Worker pulled +1.5 kg extra"
-            )
-        )
-
-        // Finished Product Purchase Batches (time-varying prices!)
-        db.purchaseDao().insert(
-            ProductPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("PRD", 0, daysAgo(5)),
-                category = "Mattress",
-                dateEpochMillis = daysAgo(5),
-                productId = mattress.id,
-                itemDescription = "Foam mattresses 150x200",
-                qty = 4.0,
-                totalCost = 12000.0, // 3,000 each
-                receivedAtLocationCode = LocationCodes.STORAGE,
-                supplierId = matSup?.id,
-                paymentMethod = PaymentMethod.BANK,
-                paidNow = 12000.0
-            )
-        )
-        val mattressBatch2 = db.purchaseDao().insert(
-            ProductPurchaseEntity(
-                batchNumber = BusinessEngine.generateBatchCode("PRD", 1, daysAgo(2)),
-                category = "Mattress",
-                dateEpochMillis = daysAgo(2),
-                productId = mattress.id,
-                itemDescription = "Foam mattresses 150x200 (Batch 2)",
-                qty = 4.0,
-                totalCost = 13200.0, // 3,300 each (+10%)
-                receivedAtLocationCode = LocationCodes.STORAGE,
-                supplierId = matSup?.id,
-                paymentMethod = PaymentMethod.BANK,
-                paidNow = 8200.0,
-                note = "5000 Br supplier credit"
-            )
-        )
-        if (floorCover != null) {
-            db.purchaseDao().insert(
-                ProductPurchaseEntity(
-                    batchNumber = BusinessEngine.generateBatchCode("PRD", 2, daysAgo(3)),
-                    category = "Floor cover",
-                    dateEpochMillis = daysAgo(3),
-                    productId = floorCover.id,
-                    itemDescription = "Patterned heavy mushema 3m",
-                    qty = 10.0,
-                    totalCost = 8500.0,
-                    receivedAtLocationCode = LocationCodes.STORAGE,
-                    supplierId = matSup?.id,
-                    paidNow = 8500.0
-                )
-            )
+        val usedWorkerIds = buildSet {
+            addAll(sewing.map { it.workerId })
+            addAll(production.map { it.workerId })
+            addAll(workerPays.map { it.workerId })
+            addAll(closings.map { it.closedByWorkerId })
+            addAll(sales.mapNotNull { it.recordedByWorkerId })
+            addAll(transfers.mapNotNull { it.recordedByWorkerId })
+            addAll(adjustments.mapNotNull { it.recordedByWorkerId })
+            addAll(debtPayments.mapNotNull { it.recordedByWorkerId })
         }
-        if (bedCover != null) {
-            db.purchaseDao().insert(
-                ProductPurchaseEntity(
-                    batchNumber = BusinessEngine.generateBatchCode("PRD", 3, daysAgo(3)),
-                    category = "Bed cover",
-                    dateEpochMillis = daysAgo(3),
-                    productId = bedCover.id,
-                    itemDescription = "Quilted floral bed covers",
-                    qty = 8.0,
-                    totalCost = 10400.0,
-                    receivedAtLocationCode = LocationCodes.STORAGE,
-                    supplierId = matSup?.id,
-                    paidNow = 10400.0
-                )
-            )
+        val usedProductIds = buildSet {
+            addAll(sales.mapNotNull { it.productId })
+            addAll(purchases.mapNotNull { it.productId })
+            addAll(sewing.mapNotNull { it.productId })
+            addAll(production.map { it.productId })
+            addAll(transfers.mapNotNull { it.productId })
+            addAll(adjustments.mapNotNull { it.productId })
+        }
+        val usedPartyIds = buildSet {
+            addAll(sales.mapNotNull { it.customerId })
+            addAll(materials.mapNotNull { it.supplierId })
+            addAll(purchases.mapNotNull { it.supplierId })
+            addAll(debtPayments.map { it.partyId })
         }
 
-        // Transfers to Shop 1 (Son & Worker) and Shop 2 (Owner)
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(3),
-                productId = whitePillow.id,
-                itemDescription = "Weekly refill",
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_1,
-                qty = 35.0
-            )
-        )
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(3),
-                productId = colorPillow.id,
-                itemDescription = "Weekly refill",
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_1,
-                qty = 25.0
-            )
-        )
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(3),
-                productId = mattress.id,
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_1,
-                qty = 3.0
-            )
-        )
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(2),
-                productId = whitePillow.id,
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_2,
-                qty = 25.0
-            )
-        )
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(2),
-                productId = colorPillow.id,
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_2,
-                qty = 20.0
-            )
-        )
-        db.transferDao().insert(
-            TransferEntity(
-                dateEpochMillis = daysAgo(2),
-                productId = mattress.id,
-                fromLocationCode = LocationCodes.STORAGE,
-                toLocationCode = LocationCodes.SHOP_2,
-                qty = 2.0
-            )
-        )
-
-        val snap = snapshot.first()
-        val whiteCost = snap.pillowEconomicsFor(whitePillow.id)?.totalUnitCost ?: 120.0
-        val colorCost = snap.pillowEconomicsFor(colorPillow.id)?.totalUnitCost ?: 160.0
-
-        // Sales spread across last 5 days between Shop 2 (Owner) and Shop 1 (Son)
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(1),
-                dateEpochMillis = daysAgo(3),
-                locationCode = LocationCodes.SHOP_2,
-                productId = floorCover?.id,
-                itemDescription = "Blue patterned mushema 3m x 4m",
-                qty = 2.0,
-                priceUsed = 1250.0,
-                unitCostSnapshot = 850.0,
-                paymentMethod = PaymentMethod.TELEBIRR,
-                paidAmount = 2500.0,
-                recordedByWorkerId = owner.id
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(2),
-                dateEpochMillis = daysAgo(2),
-                locationCode = LocationCodes.SHOP_1,
-                productId = bedCover?.id,
-                itemDescription = "Burgundy king bed cover + 2 shams",
-                qty = 1.0,
-                priceUsed = 1950.0,
-                discountAmount = 50.0,
-                unitCostSnapshot = 1300.0,
-                paymentMethod = PaymentMethod.CASH,
-                paidAmount = 1900.0,
-                recordedByWorkerId = shopWorker1.id
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(3),
-                dateEpochMillis = daysAgo(1),
-                locationCode = LocationCodes.SHOP_2,
-                productId = colorPillow.id,
-                itemDescription = "Color Cherke heavy pillow",
-                qty = 8.0,
-                priceUsed = 480.0,
-                unitCostSnapshot = colorCost,
-                paymentMethod = PaymentMethod.CBE_BIRR,
-                paidAmount = 3840.0,
-                recordedByWorkerId = owner.id
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(4),
-                dateEpochMillis = now,
-                locationCode = LocationCodes.SHOP_1,
-                productId = whitePillow.id,
-                itemDescription = "White Abujedi standard",
-                qty = 10.0,
-                priceUsed = 350.0,
-                unitCostSnapshot = whiteCost,
-                customerId = abebe?.id,
-                paymentMethod = PaymentMethod.CASH,
-                paidAmount = 2000.0,
-                recordedByWorkerId = shopWorker1.id,
-                note = "1500 Br credit"
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(5),
-                dateEpochMillis = now,
-                locationCode = LocationCodes.SHOP_2,
-                productId = mattress.id,
-                purchaseBatchId = mattressBatch2,
-                itemDescription = "Foam mattress 150x200 (ortho)",
-                qty = 1.0,
-                priceUsed = 4700.0,
-                discountAmount = 100.0,
-                unitCostSnapshot = 3300.0,
-                paymentMethod = PaymentMethod.TELEBIRR,
-                paidAmount = 4600.0,
-                recordedByWorkerId = owner.id
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(6),
-                dateEpochMillis = now,
-                locationCode = LocationCodes.SHOP_2,
-                productId = null,
-                itemDescription = "Custom green sofa cushion cover (set of 4)",
-                qty = 1.0,
-                priceUsed = 1400.0,
-                unitCostSnapshot = 900.0,
-                paymentMethod = PaymentMethod.CASH,
-                paidAmount = 1400.0,
-                recordedByWorkerId = owner.id,
-                note = "Custom described item"
-            )
-        )
-        db.saleDao().insert(
-            SaleEntity(
-                receiptNumber = generateReceiptNumber(7),
-                dateEpochMillis = now,
-                locationCode = LocationCodes.SHOP_1,
-                productId = colorPillow.id,
-                itemDescription = "Color Cherke floral",
-                qty = 5.0,
-                priceUsed = 480.0,
-                unitCostSnapshot = colorCost,
-                paymentMethod = PaymentMethod.CASH,
-                paidAmount = 2400.0,
-                recordedByWorkerId = shopWorker1.id
-            )
-        )
-
-        if (abebe != null) {
-            db.debtPaymentDao().insert(
-                DebtPaymentEntity(
-                    dateEpochMillis = now,
-                    partyId = abebe.id,
-                    amount = 500.0,
-                    paymentMethod = PaymentMethod.CASH,
-                    locationCode = LocationCodes.SHOP_1,
-                    note = "Abebe paid part of credit"
-                )
-            )
+        buildList {
+            workers.filter { it.name in LEGACY_STARTER_WORKERS && it.id !in usedWorkerIds }
+                .forEach { add(UnusedStarterItem("WORKER", it.id, it.name)) }
+            products.filter { it.name in LEGACY_STARTER_PRODUCTS && it.id !in usedProductIds }
+                .forEach { add(UnusedStarterItem("PRODUCT", it.id, it.name)) }
+            parties.filter { it.name in LEGACY_STARTER_PARTIES && it.id !in usedPartyIds }
+                .forEach { add(UnusedStarterItem("PARTY", it.id, it.name)) }
         }
-        db.expenseDao().insert(
-            ExpenseEntity(
-                dateEpochMillis = now,
-                category = "Rent",
-                locationCode = LocationCodes.SHOP_1,
-                description = "Shop 1 monthly rent share",
-                amount = 1500.0,
-                paidTo = "Landlord"
-            )
-        )
-        db.workerPayDao().insert(
-            WorkerPayEntity(
-                dateEpochMillis = now,
-                workerId = shopWorker1.id,
-                payType = WorkerPayType.DAILY_EXTRA,
-                amountPaid = 50.0,
-                usedStandardAmount = true,
-                note = "Standard daily extra"
-            )
-        )
-        db.workerPayDao().insert(
-            WorkerPayEntity(
-                dateEpochMillis = daysAgo(2),
-                workerId = sewingWorker.id,
-                payType = WorkerPayType.PIECE_PAY,
-                amountPaid = 1000.0,
-                usedStandardAmount = false,
-                note = "Partial sewing pay"
-            )
-        )
-        db.dailyCashClosingDao().insert(
-            DailyCashClosingEntity(
-                dateEpochMillis = daysAgo(1),
-                locationCode = LocationCodes.SHOP_1,
-                closedByWorkerId = shopWorker1.id,
-                expectedCash = 1900.0,
-                digitalReceived = 0.0,
-                countedCash = 1900.0,
-                variance = 0.0,
-                handedOverToOwner = false,
-                note = "Son has yesterday's Shop 1 cash ready"
-            )
-        )
     }
 
     private fun generateReceiptNumber(sequence: Int): String {
@@ -721,8 +226,8 @@ class BusinessRepository @Inject constructor(
     private suspend fun resolveOrCreateProduct(
         name: String,
         category: String,
-        sellingPrice: Double,
-        manualCost: Double? = null
+        sellingPriceSantim: Long,
+        manualCostSantim: Long? = null
     ): Long {
         val trimmed = name.trim()
         val existing = db.productDao().getAll().firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
@@ -732,8 +237,8 @@ class BusinessRepository @Inject constructor(
                 name = trimmed,
                 category = category.ifBlank { "Other" },
                 type = ProductType.BOUGHT,
-                sellingPrice = sellingPrice.coerceAtLeast(0.0),
-                manualCost = manualCost?.takeIf { it > 0.0 }
+                sellingPriceSantim = sellingPriceSantim.coerceAtLeast(0L),
+                manualCostSantim = manualCostSantim?.takeIf { it > 0L }
             )
         )
     }
@@ -746,7 +251,8 @@ class BusinessRepository @Inject constructor(
         paymentMethod: PaymentMethod,
         totalPaidNow: Double,
         recordedByWorkerId: Long?,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ): Pair<String, List<SaleEntity>> {
         val snap = snapshot.first()
         val finalCustomerId = when {
@@ -757,6 +263,7 @@ class BusinessRepository @Inject constructor(
 
         val receiptNo = generateReceiptNumber(db.saleDao().count() + 1)
         val now = System.currentTimeMillis()
+        val businessMillis = Units.isoDateToEpochMillis(businessDate)
         val grandTotal = lines.sumOf { (it.qty * it.unitPrice - it.lineDiscount).coerceAtLeast(0.0) }
         var remainingToAllocate = if (finalCustomerId == null) grandTotal else totalPaidNow.coerceIn(0.0, grandTotal)
 
@@ -766,8 +273,8 @@ class BusinessRepository @Inject constructor(
                 line.saveToCatalog && line.itemDescription.isNotBlank() -> resolveOrCreateProduct(
                     name = line.itemDescription,
                     category = line.category,
-                    sellingPrice = line.unitPrice,
-                    manualCost = line.unitCostOverride
+                    sellingPriceSantim = Units.birrToSantim(line.unitPrice),
+                    manualCostSantim = line.unitCostOverride?.let { Units.birrToSantim(it) }
                 )
                 else -> null
             }
@@ -778,26 +285,35 @@ class BusinessRepository @Inject constructor(
             val batchUnitCost = line.purchaseBatchId?.let { id ->
                 snap.costing.productPurchaseBatches.firstOrNull { it.purchase.id == id }?.unitCost
             }
-            val unitCost = line.unitCostOverride?.takeIf { it >= 0 }
-                ?: batchUnitCost
-                ?: resolvedProductId?.let { id -> snap.stockRows.firstOrNull { it.product.id == id }?.costUsed }
-                ?: 0.0
+            val resolvedCostBirr: Double? = line.unitCostOverride?.takeIf { it > 0.0 }
+                ?: batchUnitCost?.takeIf { it > 0.0 }
+                ?: resolvedProductId?.let { id -> snap.stockRows.firstOrNull { it.product.id == id }?.costUsed?.takeIf { it > 0.0 } }
+
+            val costSantim = resolvedCostBirr?.let { Units.birrToSantim(it) }
+            val costStatus = if (costSantim != null) V3Conversion.COST_STATUS_SAVED else V3Conversion.COST_STATUS_UNKNOWN
+            val priceSantim = Units.birrToSantim(line.unitPrice)
+            val maxDiscount = (line.qty * line.unitPrice).coerceAtLeast(0.0)
+            val discountSantim = Units.birrToSantim(line.lineDiscount.coerceIn(0.0, maxDiscount))
 
             val entity = SaleEntity(
                 receiptNumber = receiptNo,
-                dateEpochMillis = now,
+                dateEpochMillis = businessMillis,
+                businessDate = businessDate,
+                createdAt = now,
                 locationCode = locationCode,
                 productId = resolvedProductId,
                 purchaseBatchId = line.purchaseBatchId,
                 itemDescription = line.itemDescription.trim(),
                 qty = line.qty,
-                customPrice = line.unitPrice,
-                priceUsed = line.unitPrice,
-                discountAmount = line.lineDiscount.coerceIn(0.0, line.qty * line.unitPrice),
-                unitCostSnapshot = unitCost,
+                customPriceSantim = priceSantim,
+                priceUsedSantim = priceSantim,
+                discountAmountSantim = discountSantim,
+                unitCostSnapshotSantim = costSantim,
+                costStatus = costStatus,
                 customerId = finalCustomerId,
                 paymentMethod = paymentMethod,
-                paidAmount = allocatedPaid,
+                paidAmountSantim = Units.birrToSantim(allocatedPaid),
+                drawerLocationCode = locationCode,
                 recordedByWorkerId = recordedByWorkerId,
                 note = note.trim()
             )
@@ -820,7 +336,12 @@ class BusinessRepository @Inject constructor(
         newSupplierName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        transportFee: Double = 0.0,
+        loadingFee: Double = 0.0,
+        otherFee: Double = 0.0,
+        paidFromDrawer: String? = null
     ) {
         val finalSupplierId = when {
             supplierId != null -> supplierId
@@ -832,25 +353,34 @@ class BusinessRepository @Inject constructor(
             saveToCatalog && itemDescription.isNotBlank() -> resolveOrCreateProduct(
                 name = itemDescription,
                 category = category,
-                sellingPrice = if (qty > 0) (totalCost / qty) * 1.25 else 0.0
+                sellingPriceSantim = 0L
             )
             else -> null
         }
         val existingCount = db.purchaseDao().getAll().size
         val finalBatch = batchNumber.trim().ifBlank { BusinessEngine.generateBatchCode("PRD", existingCount) }
+        val costSantim = Units.birrToSantim(totalCost)
+        val landedSantim = costSantim + Units.birrToSantim(transportFee) + Units.birrToSantim(loadingFee) + Units.birrToSantim(otherFee)
+        val now = System.currentTimeMillis()
         db.purchaseDao().insert(
             ProductPurchaseEntity(
                 batchNumber = finalBatch,
                 category = category.ifBlank { "Other" },
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 productId = finalProductId,
                 itemDescription = itemDescription.trim(),
                 qty = qty,
-                totalCost = totalCost,
+                totalCostSantim = costSantim,
+                transportFeeSantim = Units.birrToSantim(transportFee),
+                loadingFeeSantim = Units.birrToSantim(loadingFee),
+                otherFeeSantim = Units.birrToSantim(otherFee),
                 receivedAtLocationCode = receivedAtLocationCode.ifBlank { LocationCodes.STORAGE },
                 supplierId = finalSupplierId,
                 paymentMethod = paymentMethod,
-                paidNow = paidNow.coerceIn(0.0, totalCost),
+                paidNowSantim = Units.birrToSantim(paidNow).coerceIn(0L, landedSantim),
+                paidFromDrawer = paidFromDrawer,
                 note = note.trim()
             )
         )
@@ -869,7 +399,12 @@ class BusinessRepository @Inject constructor(
         newSupplierName: String?,
         paymentMethod: PaymentMethod,
         paidNow: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        transportFee: Double = 0.0,
+        loadingFee: Double = 0.0,
+        otherFee: Double = 0.0,
+        paidFromDrawer: String? = null
     ) {
         val normKind = materialKind.normalized
         val finalSupplierId = when {
@@ -881,20 +416,31 @@ class BusinessRepository @Inject constructor(
         val finalBatch = batchNumber.trim().ifBlank {
             BusinessEngine.generateBatchCode(normKind.batchPrefix, sameKindCount)
         }
+        val conv = V3Conversion.convertMaterialQty(qty, purchaseUnit, metersPerKg, totalMetersEstimate)
+        val costSantim = Units.birrToSantim(totalCost)
+        val landedSantim = costSantim + Units.birrToSantim(transportFee) + Units.birrToSantim(loadingFee) + Units.birrToSantim(otherFee)
+        val now = System.currentTimeMillis()
         db.materialDao().insert(
             MaterialPurchaseEntity(
                 batchNumber = finalBatch,
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 materialKind = normKind,
                 description = description.trim(),
-                qty = qty,
+                qtyGrams = conv.qtyGrams,
+                qtyMm = conv.qtyMm,
                 purchaseUnit = purchaseUnit.ifBlank { "kg" },
-                metersPerKg = metersPerKg?.takeIf { it > 0.0 },
-                totalMetersEstimate = totalMetersEstimate?.takeIf { it > 0.0 },
-                totalCost = totalCost,
+                mmPerKg = conv.mmPerKg,
+                totalMmEstimate = conv.totalMmEstimate,
+                totalCostSantim = costSantim,
+                transportFeeSantim = Units.birrToSantim(transportFee),
+                loadingFeeSantim = Units.birrToSantim(loadingFee),
+                otherFeeSantim = Units.birrToSantim(otherFee),
                 supplierId = finalSupplierId,
                 paymentMethod = paymentMethod,
-                paidNow = paidNow.coerceIn(0.0, totalCost),
+                paidNowSantim = Units.birrToSantim(paidNow).coerceIn(0L, landedSantim),
+                paidFromDrawer = paidFromDrawer,
                 note = note.trim()
             )
         )
@@ -909,21 +455,27 @@ class BusinessRepository @Inject constructor(
         clothGivenMeters: Double,
         clothKgUsed: Double?,
         coversReturned: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         val worker = db.workerDao().getById(workerId) ?: error("Worker not found")
+        val now = System.currentTimeMillis()
         db.sewingDao().insert(
             SewingEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 workerId = workerId,
                 clothKind = clothKind.normalized,
                 clothBatchId = clothBatchId,
                 productId = productId,
                 coverDescription = coverDescription.trim(),
-                clothGivenMeters = clothGivenMeters,
-                clothKgUsed = clothKgUsed?.takeIf { it > 0.0 },
+                clothGivenMm = Units.metersToMm(clothGivenMeters),
+                clothKgUsedGrams = clothKgUsed?.takeIf { it > 0.0 }?.let { Units.kgToGrams(it) },
                 coversReturned = coversReturned,
-                ratePerPieceUsed = worker.ratePerPiece,
+                ratePerPieceUsedSantim = worker.ratePerPieceSantim,
+                status = if (coversReturned > 0.0) V3Conversion.WORK_STATUS_RECEIVED else V3Conversion.WORK_STATUS_GIVEN,
+                receivedDate = if (coversReturned > 0.0) businessDate else null,
                 note = note.trim()
             )
         )
@@ -938,27 +490,32 @@ class BusinessRepository @Inject constructor(
         coversGiven: Double,
         cottonGivenKg: Double,
         pillowsMade: Double,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
         val worker = db.workerDao().getById(workerId) ?: error("Worker not found")
         val product = db.productDao().getById(productId)
-        val stdKgPerUnit = product?.cottonKgPerUnit?.takeIf { it > 0.0 }
-            ?: if (pillowsMade > 0.0) cottonGivenKg / pillowsMade else 0.0
-        val expectedKg = pillowsMade * stdKgPerUnit
+        val stdGramsPerUnit = product?.cottonGramsPerUnit?.takeIf { it > 0L } ?: 0L
+        val expectedGrams = if (stdGramsPerUnit > 0L) Units.roundHalfAwayFromZero(pillowsMade * stdGramsPerUnit) else 0L
+        val now = System.currentTimeMillis()
         db.productionDao().insert(
             ProductionEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 workerId = workerId,
                 productId = productId,
                 itemDescription = itemDescription.trim(),
                 cottonBatchId = cottonBatchId,
                 clothBatchId = clothBatchId,
                 coversGiven = coversGiven,
-                cottonGivenKg = cottonGivenKg,
-                standardCottonKgPerUnit = stdKgPerUnit,
-                expectedCottonKg = expectedKg,
+                cottonGivenGrams = Units.kgToGrams(cottonGivenKg),
+                standardCottonGramsPerUnit = stdGramsPerUnit,
+                expectedCottonGrams = expectedGrams,
                 pillowsMade = pillowsMade,
-                ratePerPieceUsed = worker.ratePerPiece,
+                ratePerPieceUsedSantim = worker.ratePerPieceSantim,
+                status = if (pillowsMade > 0.0) V3Conversion.WORK_STATUS_RECEIVED else V3Conversion.WORK_STATUS_GIVEN,
+                receivedDate = if (pillowsMade > 0.0) businessDate else null,
                 note = note.trim()
             )
         )
@@ -971,11 +528,15 @@ class BusinessRepository @Inject constructor(
         toLocationCode: String,
         qty: Double,
         recordedByWorkerId: Long?,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
+        val now = System.currentTimeMillis()
         db.transferDao().insert(
             TransferEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 productId = productId,
                 itemDescription = itemDescription.trim(),
                 fromLocationCode = fromLocationCode,
@@ -993,15 +554,20 @@ class BusinessRepository @Inject constructor(
         itemDescription: String,
         qtyChange: Double,
         reason: String,
-        recordedByWorkerId: Long?
+        recordedByWorkerId: Long?,
+        businessDate: String = LocalDate.now().toString()
     ) {
+        val now = System.currentTimeMillis()
         db.adjustmentDao().insert(
             AdjustmentEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 locationCode = locationCode,
                 productId = productId,
                 itemDescription = itemDescription.trim(),
                 qtyChange = qtyChange,
+                kind = V3Conversion.adjustmentKindForReason(reason),
                 reason = reason.trim(),
                 recordedByWorkerId = recordedByWorkerId
             )
@@ -1014,15 +580,21 @@ class BusinessRepository @Inject constructor(
         paymentMethod: PaymentMethod,
         locationCode: String?,
         note: String,
-        recordedByWorkerId: Long?
+        recordedByWorkerId: Long?,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = locationCode
     ) {
+        val now = System.currentTimeMillis()
         db.debtPaymentDao().insert(
             DebtPaymentEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 partyId = partyId,
-                amount = amount,
+                amountSantim = Units.birrToSantim(amount),
                 paymentMethod = paymentMethod,
                 locationCode = locationCode,
+                paidFromDrawer = paidFromDrawer,
                 note = note.trim(),
                 recordedByWorkerId = recordedByWorkerId
             )
@@ -1035,15 +607,21 @@ class BusinessRepository @Inject constructor(
         description: String,
         amount: Double,
         paymentMethod: PaymentMethod,
-        paidTo: String
+        paidTo: String,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = locationCode
     ) {
+        val now = System.currentTimeMillis()
         db.expenseDao().insert(
             ExpenseEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 category = category,
                 locationCode = locationCode,
+                paidFromDrawer = paidFromDrawer,
                 description = description.trim(),
-                amount = amount,
+                amountSantim = Units.birrToSantim(amount),
                 paymentMethod = paymentMethod,
                 paidTo = paidTo.trim()
             )
@@ -1055,25 +633,31 @@ class BusinessRepository @Inject constructor(
         payType: WorkerPayType,
         customAmount: Double?,
         paymentMethod: PaymentMethod,
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString(),
+        paidFromDrawer: String? = null
     ) {
         val settings = db.settingsDao().getSettings() ?: AppSettingsEntity()
         val worker = db.workerDao().getById(workerId) ?: error("Worker not found")
         val usedStandard = customAmount == null
-        val amount = customAmount ?: when (payType) {
-            WorkerPayType.DAILY_EXTRA -> settings.dailyExtraBirr
-            WorkerPayType.MONTHLY_EXTRA -> settings.monthlyExtraBirr
-            WorkerPayType.SALARY -> worker.baseMonthlySalary
-            else -> 0.0
+        val amountSantim = customAmount?.let { Units.birrToSantim(it) } ?: when (payType) {
+            WorkerPayType.DAILY_EXTRA -> settings.dailyExtraSantim
+            WorkerPayType.MONTHLY_EXTRA -> settings.monthlyExtraSantim
+            WorkerPayType.SALARY -> worker.baseMonthlySalarySantim
+            else -> 0L
         }
+        val now = System.currentTimeMillis()
         db.workerPayDao().insert(
             WorkerPayEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 workerId = workerId,
                 payType = payType,
-                amountPaid = amount,
+                amountPaidSantim = amountSantim,
                 usedStandardAmount = usedStandard,
                 paymentMethod = paymentMethod,
+                paidFromDrawer = paidFromDrawer,
                 note = note.trim().ifBlank { if (usedStandard) "Standard amount used" else "" }
             )
         )
@@ -1086,17 +670,24 @@ class BusinessRepository @Inject constructor(
         digitalReceived: Double,
         countedCash: Double,
         handedOverToOwner: Boolean = (locationCode == LocationCodes.SHOP_2),
-        note: String
+        note: String,
+        businessDate: String = LocalDate.now().toString()
     ) {
+        val expectedSantim = Units.birrToSantim(expectedCash)
+        val countedSantim = Units.birrToSantim(countedCash)
+        val now = System.currentTimeMillis()
         db.dailyCashClosingDao().insert(
             DailyCashClosingEntity(
-                dateEpochMillis = System.currentTimeMillis(),
+                dateEpochMillis = Units.isoDateToEpochMillis(businessDate),
+                businessDate = businessDate,
+                createdAt = now,
                 locationCode = locationCode,
                 closedByWorkerId = closedByWorkerId,
-                expectedCash = expectedCash,
-                digitalReceived = digitalReceived,
-                countedCash = countedCash,
-                variance = countedCash - expectedCash,
+                expectedCashSantim = expectedSantim,
+                digitalReceivedSantim = Units.birrToSantim(digitalReceived),
+                countedCashSantim = countedSantim,
+                handedToOwnerSantim = if (handedOverToOwner) countedSantim else 0L,
+                varianceSantim = countedSantim - expectedSantim,
                 handedOverToOwner = handedOverToOwner,
                 note = note.trim()
             )
@@ -1125,18 +716,28 @@ class BusinessRepository @Inject constructor(
     suspend fun updateWorkerPin(workerId: Long, newPin: String) {
         val worker = db.workerDao().getById(workerId) ?: return
         val salt = PinHasher.generateSalt()
+        val hash = PinHasher.hash(newPin, salt)
         db.workerDao().update(
             worker.copy(
-                pinHash = PinHasher.hash(newPin, salt),
+                pinHash = hash,
                 pinSalt = salt,
                 updatedAt = System.currentTimeMillis(),
                 isSynced = false
             )
         )
+        if (worker.role == UserRole.OWNER) {
+            val s = db.settingsDao().getSettings() ?: AppSettingsEntity()
+            db.settingsDao().upsert(s.copy(ownerPinHash = hash, ownerPinSalt = salt, updatedAt = System.currentTimeMillis()))
+        }
     }
 
     suspend fun saveSettings(settings: AppSettingsEntity) {
         db.settingsDao().upsert(settings.copy(id = 1, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun markBackupCompleted() {
+        val s = db.settingsDao().getSettings() ?: AppSettingsEntity()
+        db.settingsDao().upsert(s.copy(lastBackupAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis()))
     }
 
     suspend fun exportSalesCsv(): String {
@@ -1150,7 +751,7 @@ class BusinessRepository @Inject constructor(
                 appendLine(
                     listOf(
                         esc(s.receiptNumber),
-                        esc(Instant.ofEpochMilli(s.dateEpochMillis).toString()),
+                        esc(s.businessDate),
                         esc(snap.locationName(s.locationCode)),
                         esc(chk.displayItemName),
                         s.qty,
@@ -1169,95 +770,6 @@ class BusinessRepository @Inject constructor(
                 )
             }
         }
-    }
-
-    suspend fun exportBackupJson(): String {
-        val snap = snapshot.first()
-        val root = JSONObject()
-        root.put("exportedAt", Instant.now().toString())
-        root.put("businessName", snap.settings.businessName)
-        root.put("storageName", snap.settings.storageName)
-        root.put("shop1Name", snap.settings.shop1Name)
-        root.put("shop2Name", snap.settings.shop2Name)
-        root.put("salesCount", snap.sales.size)
-        root.put("totalSalesBirr", snap.dashboardAllTime.salesTotal)
-        root.put("netProfitBirr", snap.dashboardAllTime.netProfit)
-        root.put("customersOweBirr", snap.dashboardAllTime.customersOweYou)
-        root.put("youOweSuppliersBirr", snap.dashboardAllTime.youOweSuppliers)
-
-        val productsArr = JSONArray()
-        snap.stockRows.forEach { row ->
-            productsArr.put(
-                JSONObject().apply {
-                    put("name", row.product.name)
-                    put("description", row.product.description)
-                    put("category", row.product.category)
-                    put("type", row.product.type.name)
-                    put("sellingPrice", row.product.sellingPrice)
-                    put("cottonKgPerUnit", row.product.cottonKgPerUnit ?: JSONObject.NULL)
-                    put("clothKind", row.product.clothKind?.name ?: JSONObject.NULL)
-                    put("costUsed", row.costUsed)
-                    put("storageStock", row.storageNow)
-                    put("shop1Stock", row.shop1Now)
-                    put("shop2Stock", row.shop2Now)
-                }
-            )
-        }
-        root.put("products", productsArr)
-
-        val batchesArr = JSONArray()
-        snap.costing.materialBatches.forEach { b ->
-            batchesArr.put(
-                JSONObject().apply {
-                    put("batch", b.displayBatchCode)
-                    put("kind", b.kind.name)
-                    put("qtyBought", b.qtyBought)
-                    put("unit", b.purchaseUnit)
-                    put("unitCost", b.unitCost)
-                    put("usedQty", b.usedQty)
-                    put("remainingQty", b.remainingQty)
-                    put("coversProduced", b.coversProduced)
-                    put("pillowsProduced", b.pillowsProduced)
-                    put("profitAfterWorkers", b.profitAfterWorkers)
-                }
-            )
-        }
-        root.put("materialBatches", batchesArr)
-
-        val salesArr = JSONArray()
-        snap.saleChecks.forEach { chk ->
-            val s = chk.sale
-            salesArr.put(
-                JSONObject().apply {
-                    put("receipt", s.receiptNumber)
-                    put("date", Instant.ofEpochMilli(s.dateEpochMillis).toString())
-                    put("location", s.locationCode)
-                    put("item", chk.displayItemName)
-                    put("qty", s.qty)
-                    put("price", s.priceUsed)
-                    put("discount", chk.discount)
-                    put("total", chk.total)
-                    put("method", s.paymentMethod.name)
-                    put("paid", chk.paid)
-                    put("customer", s.customerId?.let { snap.partyById(it)?.name } ?: "Cash")
-                }
-            )
-        }
-        root.put("sales", salesArr)
-
-        val debtsArr = JSONArray()
-        snap.debtRows.forEach { d ->
-            debtsArr.put(
-                JSONObject().apply {
-                    put("name", d.party.name)
-                    put("type", d.party.type.name)
-                    put("remaining", d.remaining)
-                }
-            )
-        }
-        root.put("debts", debtsArr)
-
-        return root.toString(2)
     }
 
     suspend fun deleteSale(id: Long) = db.saleDao().softDelete(id)
@@ -1285,64 +797,27 @@ class BusinessRepository @Inject constructor(
         }
     }
 
-    // Full backup: every row of every table, so it can be restored
-    private fun tables(): List<String> {
-        val c = db.openHelper.writableDatabase.query(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'room_%' AND name != 'android_metadata'"
-        )
-        return c.use { buildList { while (it.moveToNext()) add(it.getString(0)) } }
-    }
-
     suspend fun fullBackup(): String = withContext(Dispatchers.IO) {
-        val root = JSONObject()
-        db.runInTransaction {
-            tables().forEach { t ->
-                val rows = JSONArray()
-                db.openHelper.writableDatabase.query("SELECT * FROM `$t`").use { c ->
-                    while (c.moveToNext()) {
-                        val o = JSONObject()
-                        for (i in 0 until c.columnCount) {
-                            o.put(c.getColumnName(i), when (c.getType(i)) {
-                                Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
-                                Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
-                                Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i)
-                                else -> c.getString(i)
-                            })
-                        }
-                        rows.put(o)
-                    }
-                }
-                root.put(t, rows)
-            }
-        }
-        root.toString()
+        BackupManager.exportFullBackupJson(db)
     }
 
-    // All or nothing: any error rolls back and keeps the current data
-    suspend fun restore(json: String) = withContext(Dispatchers.IO) {
-        val root = JSONObject(json)
-        db.runInTransaction {
-            val sql = db.openHelper.writableDatabase
-            val names = tables()
-            require(names.all { root.has(it) }) { "Not a full backup file" }
-            names.forEach { t ->
-                sql.execSQL("DELETE FROM `$t`")
-                val rows = root.getJSONArray(t)
-                for (i in 0 until rows.length()) {
-                    val o = rows.getJSONObject(i)
-                    val v = ContentValues()
-                    o.keys().forEach { k ->
-                        when (val x = o.get(k)) {
-                            JSONObject.NULL -> v.putNull(k)
-                            is Int -> v.put(k, x)
-                            is Long -> v.put(k, x)
-                            is Number -> v.put(k, x.toDouble())
-                            else -> v.put(k, x.toString())
-                        }
-                    }
-                    sql.insert(t, SQLiteDatabase.CONFLICT_REPLACE, v)
-                }
-            }
-        }
+    suspend fun inspectBackup(json: String): BackupPreview = withContext(Dispatchers.IO) {
+        BackupManager.inspectBackup(json)
+    }
+
+    suspend fun restore(json: String): BackupPreview = withContext(Dispatchers.IO) {
+        BackupManager.restoreFullBackup(db, json)
+    }
+
+    companion object {
+        val LEGACY_STARTER_WORKERS = setOf(
+            "Son (Shop 1)", "Shop 1 worker", "Pillow worker 1", "Pillow worker 2", "Sewing worker"
+        )
+        val LEGACY_STARTER_PRODUCTS = setOf(
+            "White Abujedi Pillow", "Color Cherke Pillow", "Mattress", "Floor cover (Mushema)", "Bed cover"
+        )
+        val LEGACY_STARTER_PARTIES = setOf(
+            "Abebe", "Mattress supplier", "Cloth supplier", "Cotton supplier"
+        )
     }
 }

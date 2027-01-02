@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.homegoods.tracker.data.local.entity.*
+import com.homegoods.tracker.domain.Units
 import com.homegoods.tracker.ui.MainViewModel
 
 private class F(val label: String, val start: String, val number: Boolean = true)
@@ -29,8 +30,8 @@ fun EditRecordButton(record: Any) {
     val fields = remember(record) {
         when (record) {
             is SaleEntity -> listOf(n("Quantity", record.qty), n("Price each", record.priceUsed), n("Discount", record.discountAmount), n("Paid", record.paidAmount), t("Note", record.note))
-            is MaterialPurchaseEntity -> listOf(n("Quantity", record.qty), n("Total cost", record.totalCost), n("Paid", record.paidNow), t("Description", record.description), t("Note", record.note))
-            is ProductPurchaseEntity -> listOf(n("Quantity", record.qty), n("Total cost", record.totalCost), n("Paid", record.paidNow), t("Item", record.itemDescription), t("Note", record.note))
+            is MaterialPurchaseEntity -> listOf(n("Quantity", record.qty), n("Total cost", Units.santimToBirr(record.totalCostSantim)), n("Paid", record.paidNow), t("Description", record.description), t("Note", record.note))
+            is ProductPurchaseEntity -> listOf(n("Quantity", record.qty), n("Total cost", Units.santimToBirr(record.totalCostSantim)), n("Paid", record.paidNow), t("Item", record.itemDescription), t("Note", record.note))
             is SewingEntity -> listOf(n("Cloth meters", record.clothGivenMeters), n("Covers returned", record.coversReturned), t("Note", record.note))
             is ProductionEntity -> listOf(n("Covers given", record.coversGiven), n("Cotton kg", record.cottonGivenKg), n("Pillows made", record.pillowsMade), t("Note", record.note))
             is TransferEntity -> listOf(n("Quantity", record.qty), t("Note", record.note))
@@ -49,23 +50,75 @@ fun EditRecordButton(record: Any) {
 
     fun edited(): Any = when (record) {
         is SaleEntity -> {
-            val discount = d(2).coerceAtMost(d(0) * d(1))
-            val total = d(0) * d(1) - discount
-            record.copy(qty = d(0), priceUsed = d(1), customPrice = d(1), discountAmount = discount,
-                paidAmount = if (record.customerId == null) total else d(3).coerceAtMost(total), note = values[4])
+            val priceSantim = Units.birrToSantim(d(1))
+            val maxDisc = d(0) * d(1)
+            val discountSantim = Units.birrToSantim(d(2).coerceAtMost(maxDisc))
+            val totalSantim = Units.birrToSantim(maxDisc) - discountSantim
+            record.copy(
+                qty = d(0),
+                priceUsedSantim = priceSantim,
+                customPriceSantim = priceSantim,
+                discountAmountSantim = discountSantim,
+                paidAmountSantim = if (record.customerId == null) totalSantim else Units.birrToSantim(d(3)).coerceAtMost(totalSantim),
+                note = values[4]
+            )
         }
-        is MaterialPurchaseEntity -> record.copy(qty = d(0), totalCost = d(1), paidNow = d(2).coerceAtMost(d(1)),
-            totalMetersEstimate = record.metersPerKg?.let { it * d(0) } ?: record.totalMetersEstimate,
-            description = values[3], note = values[4])
-        is ProductPurchaseEntity -> record.copy(qty = d(0), totalCost = d(1), paidNow = d(2).coerceAtMost(d(1)), itemDescription = values[3], note = values[4])
-        is SewingEntity -> record.copy(clothGivenMeters = d(0), coversReturned = d(1), note = values[2])
-        is ProductionEntity -> record.copy(coversGiven = d(0), cottonGivenKg = d(1), pillowsMade = d(2),
-            expectedCottonKg = d(2) * record.standardCottonKgPerUnit, note = values[3])
+        is MaterialPurchaseEntity -> {
+            val costSantim = Units.birrToSantim(d(1))
+            val landedSantim = costSantim + record.transportFeeSantim + record.loadingFeeSantim + record.otherFeeSantim
+            val isMeters = record.purchaseUnit.equals("m", ignoreCase = true)
+            val newQtyGrams = if (isMeters) 0L else Units.kgToGrams(d(0))
+            val newQtyMm = if (isMeters) Units.metersToMm(d(0)) else null
+            val newTotalMm = if (isMeters) newQtyMm else record.mmPerKg?.let { Units.roundHalfAwayFromZero(d(0) * it) } ?: record.totalMmEstimate
+            record.copy(
+                qtyGrams = newQtyGrams,
+                qtyMm = newQtyMm,
+                totalMmEstimate = newTotalMm,
+                totalCostSantim = costSantim,
+                paidNowSantim = Units.birrToSantim(d(2)).coerceAtMost(landedSantim),
+                description = values[3],
+                note = values[4]
+            )
+        }
+        is ProductPurchaseEntity -> {
+            val costSantim = Units.birrToSantim(d(1))
+            val landedSantim = costSantim + record.transportFeeSantim + record.loadingFeeSantim + record.otherFeeSantim
+            record.copy(
+                qty = d(0),
+                totalCostSantim = costSantim,
+                paidNowSantim = Units.birrToSantim(d(2)).coerceAtMost(landedSantim),
+                itemDescription = values[3],
+                note = values[4]
+            )
+        }
+        is SewingEntity -> record.copy(
+            clothGivenMm = Units.metersToMm(d(0)),
+            coversReturned = d(1),
+            note = values[2]
+        )
+        is ProductionEntity -> record.copy(
+            coversGiven = d(0),
+            cottonGivenGrams = Units.kgToGrams(d(1)),
+            pillowsMade = d(2),
+            expectedCottonGrams = Units.roundHalfAwayFromZero(d(2) * record.standardCottonGramsPerUnit),
+            note = values[3]
+        )
         is TransferEntity -> record.copy(qty = d(0), note = values[1])
-        is DebtPaymentEntity -> record.copy(amount = d(0), note = values[1])
-        is ExpenseEntity -> record.copy(amount = d(0), description = values[1], paidTo = values[2])
-        is WorkerPayEntity -> record.copy(amountPaid = d(0), usedStandardAmount = record.usedStandardAmount && d(0) == record.amountPaid, note = values[1])
-        is PartyEntity -> record.copy(name = values[0].trim().ifBlank { record.name }, phone = values[1].trim(), openingBalance = d(2))
+        is DebtPaymentEntity -> record.copy(amountSantim = Units.birrToSantim(d(0)), note = values[1])
+        is ExpenseEntity -> record.copy(amountSantim = Units.birrToSantim(d(0)), description = values[1], paidTo = values[2])
+        is WorkerPayEntity -> {
+            val newAmt = Units.birrToSantim(d(0))
+            record.copy(
+                amountPaidSantim = newAmt,
+                usedStandardAmount = record.usedStandardAmount && newAmt == record.amountPaidSantim,
+                note = values[1]
+            )
+        }
+        is PartyEntity -> record.copy(
+            name = values[0].trim().ifBlank { record.name },
+            phone = values[1].trim(),
+            openingBalanceSantim = Units.birrToSantim(d(2))
+        )
         else -> record
     }
 

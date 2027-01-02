@@ -504,7 +504,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun exportBackup(onReady: (String) -> Unit) {
-        viewModelScope.launch { onReady(repository.exportBackupJson()) }
+        viewModelScope.launch { onReady(repository.fullBackup()) }
     }
 
     fun exportSalesCsv(onReady: (String) -> Unit) {
@@ -532,11 +532,34 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { onReady(repository.fullBackup()) }
     }
 
-    fun restore(json: String) {
+    fun markBackupCompleted() {
+        viewModelScope.launch { repository.markBackupCompleted() }
+    }
+
+    fun inspectBackup(
+        json: String,
+        onResult: (com.homegoods.tracker.data.local.migration.BackupPreview) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching { repository.inspectBackup(json) }
+                .onSuccess(onResult)
+                .onFailure { onError(it.message ?: "Not a valid backup file") }
+        }
+    }
+
+    fun restore(json: String, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             runCatching { repository.restore(json) }
-                .onSuccess { _message.emit(AppUiMessage.Info("Backup restored")) }
-                .onFailure { _message.emit(AppUiMessage.Error("Restore failed. Data unchanged.")) }
+                .onSuccess { preview ->
+                    val label = if (preview.isLegacyV3) "v3 backup converted & restored" else "Backup restored"
+                    _message.emit(AppUiMessage.Info(label))
+                    onDone(true)
+                }
+                .onFailure {
+                    _message.emit(AppUiMessage.Error("Restore failed. Data unchanged."))
+                    onDone(false)
+                }
         }
     }
 }

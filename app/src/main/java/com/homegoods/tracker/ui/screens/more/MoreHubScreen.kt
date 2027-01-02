@@ -281,7 +281,7 @@ private fun DebtsSection(
                 Button(
                     enabled = name.isNotBlank(),
                     onClick = {
-                        onSaveParty(PartyEntity(name = name.trim(), type = filterType, phone = phone.trim(), openingBalance = oldBal.toDoubleOrNull() ?: 0.0))
+                        onSaveParty(PartyEntity(name = name.trim(), type = filterType, phone = phone.trim(), openingBalanceSantim = com.homegoods.tracker.domain.Units.birrToSantim(oldBal.toDoubleOrNull() ?: 0.0)))
                         showAddParty = false
                     }
                 ) { Text("Save") }
@@ -675,15 +675,16 @@ private fun ProductsCatalogSection(
                 Button(
                     enabled = name.isNotBlank() && (price.toDoubleOrNull() ?: 0.0) > 0,
                     onClick = {
-                        val entity = (p ?: ProductEntity(name = name.trim(), category = cat, type = type, sellingPrice = price.toDoubleOrNull() ?: 0.0)).copy(
+                        val priceSantim = com.homegoods.tracker.domain.Units.birrToSantim(price.toDoubleOrNull() ?: 0.0)
+                        val entity = (p ?: ProductEntity(name = name.trim(), category = cat, type = type, sellingPriceSantim = priceSantim)).copy(
                             name = name.trim(),
                             category = cat,
                             type = type,
                             clothKind = if (type == ProductType.MADE) clothKind else null,
-                            cottonKgPerUnit = if (type == ProductType.MADE) cottonKg.toDoubleOrNull()?.takeIf { it > 0 } else null,
-                            metersPerCover = if (type == ProductType.MADE) metersPerCover.toDoubleOrNull()?.takeIf { it > 0 } else null,
-                            sellingPrice = price.toDoubleOrNull() ?: 0.0,
-                            manualCost = manualCost.toDoubleOrNull()?.takeIf { it > 0 },
+                            cottonGramsPerUnit = if (type == ProductType.MADE) cottonKg.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.kgToGrams(it) } else null,
+                            mmPerCover = if (type == ProductType.MADE) metersPerCover.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } else null,
+                            sellingPriceSantim = priceSantim,
+                            manualCostSantim = manualCost.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) },
                             lowStockLevel = low.toDoubleOrNull()
                         )
                         onSaveProduct(entity)
@@ -758,7 +759,6 @@ private fun SettingsSection(
     onSaveSettings: (AppSettingsEntity) -> Unit,
     onUpdateWorkerPin: (Long, String) -> Unit,
     onSaveWorker: (WorkerEntity) -> Unit,
-    onLoadSampleData: () -> Unit,
     onExportBackup: () -> Unit,
     onExportSalesCsv: () -> Unit,
     onCheckSync: () -> Unit
@@ -824,11 +824,11 @@ private fun SettingsSection(
                                 shop1Name = shop1Name.ifBlank { s.shop1Name },
                                 shop1ManagerName = shop1Manager.ifBlank { s.shop1ManagerName },
                                 shop2Name = shop2Name.ifBlank { s.shop2Name },
-                                whiteClothMetersPerKg = whiteMPerKg.toDoubleOrNull()?.takeIf { it > 0 } ?: s.whiteClothMetersPerKg,
-                                colorClothMetersPerKg = colorMPerKg.toDoubleOrNull()?.takeIf { it > 0 } ?: s.colorClothMetersPerKg,
-                                defaultMetersPerCover = defMPerCover.toDoubleOrNull()?.takeIf { it > 0 } ?: s.defaultMetersPerCover,
-                                dailyExtraBirr = dailyExtra.toDoubleOrNull() ?: s.dailyExtraBirr,
-                                monthlyExtraBirr = monthlyExtra.toDoubleOrNull() ?: s.monthlyExtraBirr,
+                                whiteClothMmPerKg = whiteMPerKg.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } ?: s.whiteClothMmPerKg,
+                                colorClothMmPerKg = colorMPerKg.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } ?: s.colorClothMmPerKg,
+                                defaultMmPerCover = defMPerCover.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } ?: s.defaultMmPerCover,
+                                dailyExtraSantim = dailyExtra.toDoubleOrNull()?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) } ?: s.dailyExtraSantim,
+                                monthlyExtraSantim = monthlyExtra.toDoubleOrNull()?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) } ?: s.monthlyExtraSantim,
                                 requirePinLock = requirePin
                             )
                         )
@@ -867,23 +867,18 @@ private fun SettingsSection(
         }
         item {
             SectionCard {
-                SectionHeader("Exports, backup & sample data")
+                SectionHeader("Exports & backup")
                 Text(syncStatus.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("Backup JSON")
+                        Text("Full Backup")
                     }
                     OutlinedButton(onClick = onExportSalesCsv, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
                         Text("Sales CSV")
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onCheckSync, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("Sync Status")
-                    }
-                    TextButton(onClick = onLoadSampleData, modifier = Modifier.weight(1f)) {
-                        Text("Load Sample Data")
-                    }
+                FilledTonalButton(onClick = onCheckSync, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Text("Sync Status")
                 }
             }
         }
@@ -925,8 +920,8 @@ private fun SettingsSection(
             },
             confirmButton = {
                 Button(onClick = {
-                    val v = valText.toDoubleOrNull() ?: 0.0
-                    onSaveWorker(if (w.role == UserRole.SHOP) w.copy(baseMonthlySalary = v) else w.copy(ratePerPiece = v))
+                    val vSantim = com.homegoods.tracker.domain.Units.birrToSantim(valText.toDoubleOrNull() ?: 0.0)
+                    onSaveWorker(if (w.role == UserRole.SHOP) w.copy(baseMonthlySalarySantim = vSantim) else w.copy(ratePerPieceSantim = vSantim))
                     rateWorker = null
                 }) { Text("Save") }
             },

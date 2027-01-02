@@ -5,3 +5,7 @@ local.properties
 *.jks
 *.keystore
 .env
+shop-backup*.json
+*.backup.json
+backups/
+

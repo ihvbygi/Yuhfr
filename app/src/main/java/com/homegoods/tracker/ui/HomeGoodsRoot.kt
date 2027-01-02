@@ -218,8 +218,7 @@ fun HomeGoodsRoot(
                         onShareShop1Summary = {
                             val summary = viewModel.buildShop1HandoverSummary()
                             activeSharePreview = "${snap.settings.shop1Name} Daily Check-In" to summary
-                        },
-                        onLoadSampleData = viewModel::loadSampleData
+                        }
                     )
                     AppTab.SELL -> SellScreen(
                         snapshot = snap,
@@ -269,7 +268,6 @@ fun HomeGoodsRoot(
                         onMarkClosingHandedOver = viewModel::markClosingHandedOver,
                         onSaveProduct = viewModel::saveProduct,
                         onSaveSettings = viewModel::saveSettings,
-                        onLoadSampleData = viewModel::loadSampleData,
                         onExportBackup = {
                             viewModel.exportBackup { json ->
                                 shareText("Home Goods Backup (JSON)", json)
