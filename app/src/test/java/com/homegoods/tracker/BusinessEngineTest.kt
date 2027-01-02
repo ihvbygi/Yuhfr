@@ -131,7 +131,8 @@ class BusinessEngineTest {
         assertEquals(2034.0, dash.grossProfit, 0.001)
         assertEquals(50.0, dash.shopWorkerPayTotal, 0.001)
         assertEquals(1500.0, dash.expensesTotal, 0.001)
-        assertEquals(484.0, dash.netProfit, 0.001)
+        assertEquals(83.0, dash.damagedOrLostValue, 0.001)
+        assertEquals(401.0, dash.netProfit, 0.001) // 2034 - 1500 - 50 - 83 damaged pillow (fix #3)
         assertEquals(1.0, dash.damagedOrLostQty, 0.001)
     }
 
@@ -147,7 +148,8 @@ class BusinessEngineTest {
         assertEquals(200.0, sewing.earned, 0.001)
         assertEquals(100.0, sewing.stillOwed, 0.001)
 
-        assertEquals(5000.0, snap.expectedCashForShopOnDate(LocationCodes.SHOP_1, today), 0.001)
+        // 4800 cash sales + 200 debt collected - 1500 cash rent paid from Shop 1 drawer = 3500 (fix #2)
+        assertEquals(3500.0, snap.expectedCashForShopOnDate(LocationCodes.SHOP_1, today), 0.001)
     }
 
     @Test

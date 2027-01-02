@@ -71,13 +71,18 @@ class BusinessRepository @Inject constructor(
             SupplyBundle(materials, purchases, sewing, production, transfers)
         },
         combine(
-            db.adjustmentDao().observeAll(),
-            db.debtPaymentDao().observeAll(),
-            db.expenseDao().observeAll(),
-            db.workerPayDao().observeAll(),
-            db.dailyCashClosingDao().observeAll()
-        ) { adjustments, debtPayments, expenses, workerPays, closings ->
-            LedgerBundle(adjustments, debtPayments, expenses, workerPays, closings)
+            combine(
+                db.adjustmentDao().observeAll(),
+                db.debtPaymentDao().observeAll(),
+                db.expenseDao().observeAll(),
+                db.workerPayDao().observeAll(),
+                db.dailyCashClosingDao().observeAll()
+            ) { adjustments, debtPayments, expenses, workerPays, closings ->
+                LedgerBundle(adjustments, debtPayments, expenses, workerPays, closings)
+            },
+            db.drawerEventDao().observeAll()
+        ) { ledger, drawerEvents ->
+            ledger.copy(drawerEvents = drawerEvents)
         }
     ) { core, supply, ledger ->
         BusinessEngine.computeSnapshot(
@@ -95,7 +100,8 @@ class BusinessRepository @Inject constructor(
             debtPayments = ledger.debtPayments,
             expenses = ledger.expenses,
             workerPays = ledger.workerPays,
-            dailyClosings = ledger.closings
+            dailyClosings = ledger.closings,
+            drawerEvents = ledger.drawerEvents
         )
     }
 
@@ -120,7 +126,8 @@ class BusinessRepository @Inject constructor(
         val debtPayments: List<DebtPaymentEntity>,
         val expenses: List<ExpenseEntity>,
         val workerPays: List<WorkerPayEntity>,
-        val closings: List<DailyCashClosingEntity>
+        val closings: List<DailyCashClosingEntity>,
+        val drawerEvents: List<DrawerEventEntity> = emptyList()
     )
 
     suspend fun getOwnerProfile(): WorkerEntity? {

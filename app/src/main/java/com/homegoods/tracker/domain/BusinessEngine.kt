@@ -303,7 +303,8 @@ data class SaleCheck(
     val paid: Double,
     val stillOwed: Double,
     val status: String,
-    val isOk: Boolean
+    val isOk: Boolean,
+    val isCostUnknown: Boolean = false
 )
 
 data class ShopDrawerBreakdown(
@@ -324,6 +325,11 @@ data class DashboardSummary(
     val profitMarginPercent: Double,
     val expensesTotal: Double,
     val shopWorkerPayTotal: Double,
+    val damagedOrLostValue: Double = 0.0,
+    val cashShortagesTotal: Double = 0.0,
+    val writtenOffDebtsTotal: Double = 0.0,
+    val unknownCostSalesCount: Int = 0,
+    val unknownCostSalesTotal: Double = 0.0,
     val netProfit: Double,
     val avgSaleValue: Double,
     val saleCount: Int,
@@ -362,6 +368,7 @@ data class BusinessSnapshot(
     val expenses: List<ExpenseEntity>,
     val workerPays: List<WorkerPayEntity>,
     val dailyClosings: List<DailyCashClosingEntity>,
+    val drawerEvents: List<DrawerEventEntity> = emptyList(),
     val costing: CostingSummary,
     val stockRows: List<ProductStockRow>,
     val debtRows: List<DebtPartyRow>,
@@ -409,38 +416,19 @@ data class BusinessSnapshot(
     fun pillowEconomicsFor(productId: Long?): PillowTypeEconomics? =
         if (productId == null) null else costing.pillowEconomics.firstOrNull { it.product.id == productId }
 
-    fun drawerBreakdownForShopOnDate(locationCode: String, date: LocalDate): ShopDrawerBreakdown {
-        val zone = ZoneId.systemDefault()
-        var drawerCash = 0.0
-        var digital = 0.0
-        val byMethod = PaymentMethod.entries.associateWith { 0.0 }.toMutableMap()
-
-        sales
-            .filter { it.locationCode == locationCode && BusinessEngine.epochToLocalDate(it.dateEpochMillis, zone) == date }
-            .forEach {
-                val netTotal = (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0)
-                val paid = if (it.customerId == null) netTotal else it.paidAmount.coerceIn(0.0, netTotal)
-                byMethod[it.paymentMethod] = (byMethod[it.paymentMethod] ?: 0.0) + paid
-                if (it.paymentMethod.countsAsDrawerCash) drawerCash += paid else digital += paid
-            }
-
-        debtPayments
-            .filter { it.locationCode == locationCode && BusinessEngine.epochToLocalDate(it.dateEpochMillis, zone) == date }
-            .forEach {
-                val party = partyById(it.partyId)
-                if (party?.type == PartyType.CUSTOMER) {
-                    byMethod[it.paymentMethod] = (byMethod[it.paymentMethod] ?: 0.0) + it.amount
-                    if (it.paymentMethod.countsAsDrawerCash) drawerCash += it.amount else digital += it.amount
-                }
-            }
-
-        return ShopDrawerBreakdown(
-            physicalCashExpected = drawerCash,
-            digitalReceived = digital,
-            totalCollected = drawerCash + digital,
-            byMethod = byMethod
+    fun drawerBreakdownForShopOnDate(locationCode: String, date: LocalDate): ShopDrawerBreakdown =
+        CashEngine.computeDrawerBreakdown(
+            locationCode = locationCode,
+            date = date,
+            sales = sales,
+            debtPayments = debtPayments,
+            partiesById = parties.associateBy { it.id },
+            expenses = expenses,
+            materials = materials,
+            purchases = purchases,
+            workerPays = workerPays,
+            drawerEvents = drawerEvents
         )
-    }
 
     fun expectedCashForShopOnDate(locationCode: String, date: LocalDate): Double =
         drawerBreakdownForShopOnDate(locationCode, date).physicalCashExpected
@@ -739,7 +727,8 @@ object BusinessEngine {
             }
             val expectedKg = if (p.expectedCottonKg > 0.0) p.expectedCottonKg else p.pillowsMade * stdPerUnit
             val fee = p.pillowsMade * p.ratePerPieceUsed
-            val estRev = p.pillowsMade * (avgSellPriceByProduct[p.productId] ?: 0.0)
+            // Fix #6: Never count unsold pillows as realized batch revenue.
+            val estRev = 0.0
 
             totalCoversGiven += p.coversGiven
             totalCottonGivenKg += p.cottonGivenKg
@@ -781,11 +770,10 @@ object BusinessEngine {
                 }
             }
 
-            // Optionally link revenue/pillows back to the cloth batch too!
+            // Optionally link pillows back to the cloth batch too (no unrealized revenue!).
             val explicitCloth = p.clothBatchId?.let { batchById[it] }
             if (explicitCloth != null) {
                 explicitCloth.pillowsProduced += p.pillowsMade
-                explicitCloth.revenue += estRev
             } else if (prod != null) {
                 val targetKind = (prod.clothKind ?: MaterialKind.CLOTH_WHITE).normalized
                 val clothCandidates = allClothBatches.filter { it.kind == targetKind && it.coversProduced > 0.0 }
@@ -794,7 +782,6 @@ object BusinessEngine {
                     clothCandidates.forEach { cb ->
                         val share = cb.coversProduced / totalCov
                         cb.pillowsProduced += p.pillowsMade * share
-                        cb.revenue += estRev * share
                     }
                 }
             }
@@ -850,7 +837,8 @@ object BusinessEngine {
             }
             val coverCost = effectiveClothCostPerCover + effectiveSewFeePerCover
 
-            val cottonRateToUse = if (pMade > 0.0 && avgCottonPerKg > 0.0) avgCottonPerKg else activeCottonCostPerKg
+            // Fix #5: Use FIFO cotton cost (oldest remaining batch), not all-time average.
+            val cottonRateToUse = activeCottonCostPerKg
             val cottonCostUnit = (if (pMade > 0.0) actualCottonKgPerUnit else configuredCottonKg) * cottonRateToUse
             val makingFeeUnit = if (pMade > 0.0) pFees / pMade else defaultFillerRate
             val totalUnitCost = prod.manualCost?.takeIf { it > 0.0 } ?: (coverCost + cottonCostUnit + makingFeeUnit)
@@ -864,7 +852,10 @@ object BusinessEngine {
 
             val remClothM = clothSum.remainingMetersEst.coerceAtLeast(0.0)
             val maxFromCloth = if (actualMetersPerCover > 0.0) floor(remClothM / actualMetersPerCover).toInt() else 0
-            val maxFromCovers = floor((totalCoversReturned - totalCoversGiven).coerceAtLeast(0.0)).toInt()
+            // Fix #7: Count covers of THIS cloth kind only (never share white & color covers).
+            val maxFromCovers = floor(
+                StockEngine.availableCoversForClothKind(clothKind, sortedSewing, sortedProd, productMap)
+            ).toInt()
             val maxFromCotton = if (configuredCottonKg > 0.0) floor(cottonInHandKg.coerceAtLeast(0.0) / configuredCottonKg).toInt() else 0
             // Total pillows possible right now = covers ready + covers we can still sew, capped by cotton
             val coverPool = maxFromCovers + maxFromCloth
@@ -1092,6 +1083,7 @@ object BusinessEngine {
         expenses: List<ExpenseEntity>,
         workerPays: List<WorkerPayEntity>,
         dailyClosings: List<DailyCashClosingEntity>,
+        drawerEvents: List<DrawerEventEntity> = emptyList(),
         today: LocalDate = LocalDate.now(),
         zone: ZoneId = ZoneId.systemDefault()
     ): BusinessSnapshot {
@@ -1118,89 +1110,15 @@ object BusinessEngine {
             }
         }
 
-        val stockRows = products.map { product ->
-            val pPurchases = purchases.filter { it.productId == product.id }
-            val pProduction = productionLogs.filter { it.productId == product.id }
-            val pTransfers = transfers.filter { it.productId == product.id }
-            val pSales = sales.filter { it.productId == product.id }
-            val pAdjust = adjustments.filter { it.productId == product.id }
-
-            val shop1Bought = pPurchases.filter { it.receivedAtLocationCode == LocationCodes.SHOP_1 }.sumOf { it.qty }
-            val shop2Bought = pPurchases.filter { it.receivedAtLocationCode == LocationCodes.SHOP_2 }.sumOf { it.qty }
-            val storageBought = pPurchases.sumOf { it.qty } - shop1Bought - shop2Bought
-
-            val storageMade = pProduction.sumOf { it.pillowsMade }
-
-            val storageIn = pTransfers.filter { it.toLocationCode == LocationCodes.STORAGE }.sumOf { it.qty }
-            val storageOut = pTransfers.filter { it.fromLocationCode == LocationCodes.STORAGE }.sumOf { it.qty }
-            val storageSold = pSales.filter { it.locationCode == LocationCodes.STORAGE }.sumOf { it.qty }
-            val storageAdj = pAdjust.filter { it.locationCode == LocationCodes.STORAGE }.sumOf { it.qtyChange }
-            val storageNow = storageBought + storageMade + storageIn - storageOut - storageSold + storageAdj
-
-            val shop1In = pTransfers.filter { it.toLocationCode == LocationCodes.SHOP_1 }.sumOf { it.qty }
-            val shop1Out = pTransfers.filter { it.fromLocationCode == LocationCodes.SHOP_1 }.sumOf { it.qty }
-            val shop1Sold = pSales.filter { it.locationCode == LocationCodes.SHOP_1 }.sumOf { it.qty }
-            val shop1Adj = pAdjust.filter { it.locationCode == LocationCodes.SHOP_1 }.sumOf { it.qtyChange }
-            val shop1Now = shop1Bought + shop1In - shop1Out - shop1Sold + shop1Adj
-
-            val shop2In = pTransfers.filter { it.toLocationCode == LocationCodes.SHOP_2 }.sumOf { it.qty }
-            val shop2Out = pTransfers.filter { it.fromLocationCode == LocationCodes.SHOP_2 }.sumOf { it.qty }
-            val shop2Sold = pSales.filter { it.locationCode == LocationCodes.SHOP_2 }.sumOf { it.qty }
-            val shop2Adj = pAdjust.filter { it.locationCode == LocationCodes.SHOP_2 }.sumOf { it.qtyChange }
-            val shop2Now = shop2Bought + shop2In - shop2Out - shop2Sold + shop2Adj
-
-            val totalNow = storageNow + shop1Now + shop2Now
-            val costUsed = unitCostMap[product.id] ?: 0.0
-            val isLow = product.lowStockLevel != null && totalNow <= product.lowStockLevel
-
-            val send1 = product.shop1TargetQty?.let { max(0.0, it - shop1Now) } ?: 0.0
-            val send2 = product.shop2TargetQty?.let { max(0.0, it - shop2Now) } ?: 0.0
-            val canCover = when {
-                send1 + send2 <= 0.0 -> ""
-                storageNow >= send1 + send2 -> "YES"
-                else -> "SHORT by ${((send1 + send2) - storageNow).toInt()}"
-            }
-
-            val qtySoldAll = pSales.sumOf { it.qty }
-            val salesAll = pSales.sumOf { (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0) }
-            val profitAll = pSales.sumOf { (it.qty * it.priceUsed - it.discountAmount).coerceAtLeast(0.0) - (it.qty * (it.unitCostSnapshot.takeIf { c -> c > 0.0 } ?: costUsed)) }
-
-            ProductStockRow(
-                product = product,
-                costUsed = costUsed,
-                storageBought = storageBought,
-                storageMade = storageMade,
-                storageTransferIn = storageIn,
-                storageTransferOut = storageOut,
-                storageSold = storageSold,
-                storageAdjust = storageAdj,
-                storageNow = storageNow,
-                shop1Bought = shop1Bought,
-                shop1TransferIn = shop1In,
-                shop1TransferOut = shop1Out,
-                shop1Sold = shop1Sold,
-                shop1Adjust = shop1Adj,
-                shop1Now = shop1Now,
-                shop2Bought = shop2Bought,
-                shop2TransferIn = shop2In,
-                shop2TransferOut = shop2Out,
-                shop2Sold = shop2Sold,
-                shop2Adjust = shop2Adj,
-                shop2Now = shop2Now,
-                totalNow = totalNow,
-                isLow = isLow,
-                stockValueAtCost = totalNow * costUsed,
-                storageValue = storageNow * costUsed,
-                shop1Value = shop1Now * costUsed,
-                shop2Value = shop2Now * costUsed,
-                sendToShop1 = send1,
-                sendToShop2 = send2,
-                storageCanCoverRefill = canCover,
-                qtySoldInPeriod = qtySoldAll,
-                salesInPeriod = salesAll,
-                profitInPeriod = profitAll
-            )
-        }
+        val stockRows = StockEngine.computeStockRows(
+            products = products,
+            purchases = purchases,
+            productionLogs = productionLogs,
+            transfers = transfers,
+            sales = sales,
+            adjustments = adjustments,
+            unitCostMap = unitCostMap
+        )
 
         val stockRowMap = stockRows.associateBy { it.product.id }
 
@@ -1208,14 +1126,18 @@ object BusinessEngine {
             val subtotal = sale.qty * sale.priceUsed
             val discount = sale.discountAmount.coerceIn(0.0, subtotal)
             val total = (subtotal - discount).coerceAtLeast(0.0)
-            val unitCost = sale.unitCostSnapshot.takeIf { it > 0.0 } ?: sale.productId?.let { unitCostMap[it] } ?: 0.0
-            val cost = sale.qty * unitCost
-            val profit = total - cost
-            val marginPct = if (total > 0.0) (profit / total) * 100.0 else 0.0
+            val savedCost = sale.unitCostSnapshotSantim?.takeIf { it > 0L }?.let { Units.santimToBirr(it) }
+            val fallbackProductCost = sale.productId?.let { unitCostMap[it]?.takeIf { c -> c > 0.0 } }
+            val isCostUnknown = savedCost == null && fallbackProductCost == null
+            val unitCost = savedCost ?: fallbackProductCost ?: 0.0
+            val cost = if (isCostUnknown) 0.0 else sale.qty * unitCost
+            val profit = if (isCostUnknown) 0.0 else total - cost
+            val marginPct = if (!isCostUnknown && total > 0.0) (profit / total) * 100.0 else 0.0
             val paid = if (sale.customerId == null) total else sale.paidAmount.coerceIn(0.0, total)
             val stillOwed = (total - paid).coerceAtLeast(0.0)
             val status = when {
                 sale.locationCode.isBlank() -> "PICK WHERE SOLD"
+                isCostUnknown -> "COST UNKNOWN"
                 sale.productId != null && (stockRowMap[sale.productId]?.stockAt(sale.locationCode) ?: 0.0) < 0.0 -> "NOT ENOUGH stock"
                 else -> "OK"
             }
@@ -1232,7 +1154,8 @@ object BusinessEngine {
                 paid = paid,
                 stillOwed = stillOwed,
                 status = status,
-                isOk = status == "OK"
+                isOk = status == "OK",
+                isCostUnknown = isCostUnknown
             )
         }
 
@@ -1284,7 +1207,7 @@ object BusinessEngine {
                     val extras = wPays
                         .filter { it.payType == WorkerPayType.DAILY_EXTRA || it.payType == WorkerPayType.MONTHLY_EXTRA }
                         .sumOf { it.amountPaid }
-                    (worker.baseMonthlySalary * worker.monthsWorked) + extras
+                    Units.santimToBirr(ProfitEngine.workerEarnedSalarySantim(worker, today)) + extras
                 }
                 else -> {
                     wSewing.sumOf { it.coversReturned * it.ratePerPieceUsed } +
@@ -1346,15 +1269,20 @@ object BusinessEngine {
             val fWorkerPays = workerPays.filter { inRange(it.dateEpochMillis) }
             val fTransfers = transfers.filter { inRange(it.dateEpochMillis) }
             val fAdjust = adjustments.filter { inRange(it.dateEpochMillis) }
+            val fDebtPayments = debtPayments.filter { inRange(it.dateEpochMillis) }
+            val fClosings = dailyClosings.filter { inRange(it.dateEpochMillis) }
 
             val salesTotal = fSales.sumOf { it.total }
             val discountsTotal = fSales.sumOf { it.discount }
             val cashReceived = fSales.filter { it.sale.paymentMethod.countsAsDrawerCash }.sumOf { it.paid }
             val digitalReceived = fSales.filter { !it.sale.paymentMethod.countsAsDrawerCash }.sumOf { it.paid }
             val creditUnpaid = fSales.sumOf { it.stillOwed }
-            val cogs = fSales.sumOf { it.cost }
-            val grossProfit = fSales.sumOf { it.profit }
-            val marginPct = if (salesTotal > 0.0) (grossProfit / salesTotal) * 100.0 else 0.0
+            val unknownSales = fSales.filter { it.isCostUnknown }
+            val unknownSalesTotal = unknownSales.sumOf { it.total }
+            val cogs = fSales.filter { !it.isCostUnknown }.sumOf { it.cost }
+            val grossProfit = fSales.filter { !it.isCostUnknown }.sumOf { it.profit }
+            val knownSalesTotal = salesTotal - unknownSalesTotal
+            val marginPct = if (knownSalesTotal > 0.0) (grossProfit / knownSalesTotal) * 100.0 else 0.0
             val expensesTotal = fExpenses.sumOf { it.amount }
 
             val shopWorkerPay = fWorkerPays.filter {
@@ -1363,7 +1291,11 @@ object BusinessEngine {
                     it.payType == WorkerPayType.MONTHLY_EXTRA
             }.sumOf { it.amountPaid }
 
-            val netProfit = grossProfit - expensesTotal - shopWorkerPay
+            // Fix #3: net profit = gross profit - expenses - salaries - damaged/lost stock - cash shortages - written-off debts
+            val damagedOrLostVal = Units.santimToBirr(ProfitEngine.damagedOrLostValueSantim(fAdjust, unitCostMap))
+            val cashShortages = Units.santimToBirr(ProfitEngine.cashShortagesSantim(fClosings))
+            val writtenOffDebts = Units.santimToBirr(ProfitEngine.writtenOffDebtsSantim(fDebtPayments))
+            val netProfit = grossProfit - expensesTotal - shopWorkerPay - damagedOrLostVal - cashShortages - writtenOffDebts
             val receiptCount = fSales.map { it.sale.receiptNumber }.distinct().size
             val avgSale = if (receiptCount > 0) salesTotal / receiptCount else 0.0
 
@@ -1383,7 +1315,7 @@ object BusinessEngine {
             ).map { (code, name) ->
                 val locSales = fSales.filter { it.sale.locationCode == code }
                 val lSales = locSales.sumOf { it.total }
-                val lProfit = locSales.sumOf { it.profit }
+                val lProfit = locSales.filter { !it.isCostUnknown }.sumOf { it.profit }
                 val lExp = fExpenses.filter { it.locationCode == code }.sumOf { it.amount }
                 val lCash = locSales.filter { it.sale.paymentMethod.countsAsDrawerCash }.sumOf { it.paid }
                 val lDigital = locSales.filter { !it.sale.paymentMethod.countsAsDrawerCash }.sumOf { it.paid }
@@ -1424,7 +1356,7 @@ object BusinessEngine {
                         name = name,
                         qtySold = items.sumOf { it.sale.qty },
                         revenue = items.sumOf { it.total },
-                        profit = items.sumOf { it.profit }
+                        profit = items.filter { !it.isCostUnknown }.sumOf { it.profit }
                     )
                 }
                 .sortedByDescending { it.revenue }
@@ -1441,6 +1373,11 @@ object BusinessEngine {
                 profitMarginPercent = marginPct,
                 expensesTotal = expensesTotal,
                 shopWorkerPayTotal = shopWorkerPay,
+                damagedOrLostValue = damagedOrLostVal,
+                cashShortagesTotal = cashShortages,
+                writtenOffDebtsTotal = writtenOffDebts,
+                unknownCostSalesCount = unknownSales.size,
+                unknownCostSalesTotal = unknownSalesTotal,
                 netProfit = netProfit,
                 avgSaleValue = avgSale,
                 saleCount = receiptCount,
@@ -1482,6 +1419,7 @@ object BusinessEngine {
             expenses = expenses,
             workerPays = workerPays,
             dailyClosings = dailyClosings,
+            drawerEvents = drawerEvents,
             costing = costing,
             stockRows = stockRows,
             debtRows = debtRows,

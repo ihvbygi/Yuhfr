@@ -238,9 +238,9 @@ class CompareV3RestoreTest {
             // Cotton left: 2500 - 40 - 49.5 = 2410.5 kg
             assertEquals(2410.5, snap.costing.cottonInHandKg, 0.001)
 
-            // Shop 1 today drawer cash: 2000 (Abebe sale paid) + 2400 (color pillow) + 500 (Abebe debt payment) = 4900
+            // Shop 1 today drawer cash: 2000 (Abebe sale paid) + 2400 (color pillow) + 500 (Abebe debt payment) - 1500 (cash rent expense) = 3400 (fix #2)
             assertEquals(
-                4900.0,
+                3400.0,
                 snap.expectedCashForShopOnDate(LocationCodes.SHOP_1, today),
                 0.001
             )
