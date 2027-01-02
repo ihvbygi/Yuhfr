@@ -35,6 +35,7 @@ import com.homegoods.tracker.ui.screens.more.MoreHubScreen
 import com.homegoods.tracker.ui.screens.more.MoreSection
 import com.homegoods.tracker.ui.screens.production.ProductionScreen
 import com.homegoods.tracker.ui.screens.sell.SellScreen
+import com.homegoods.tracker.ui.screens.setup.FirstRunSetupDialog
 import com.homegoods.tracker.ui.screens.stock.StockScreen
 import com.homegoods.tracker.ui.theme.HomeGoodsTheme
 
@@ -159,6 +160,17 @@ private fun HomeGoodsRootContent(
 
     var showBackup by remember { mutableStateOf(false) }
     if (showBackup) BackupDialog(viewModel) { showBackup = false }
+
+    var setupDismissed by remember(snap.settings.onboardingCompleted) { mutableStateOf(false) }
+    if (!snap.settings.onboardingCompleted && !setupDismissed) {
+        FirstRunSetupDialog(
+            snapshot = snap,
+            onSaveSettings = viewModel::saveSettings,
+            onSaveProduct = viewModel::saveProduct,
+            onSaveWorker = viewModel::saveWorker,
+            onDismiss = { setupDismissed = true }
+        )
+    }
 
     var pinChanged by remember { mutableStateOf(false) }
     val needsNewPin = remember(user.pinHash) { PinHasher.verify("1234", user.pinSalt, user.pinHash) }

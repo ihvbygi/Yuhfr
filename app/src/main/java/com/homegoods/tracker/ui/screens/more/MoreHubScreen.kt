@@ -817,6 +817,7 @@ private fun SettingsSection(
     var dailyExtra by remember(s) { mutableStateOf(MoneyFormatter.qty(s.dailyExtraBirr).replace(",", "")) }
     var monthlyExtra by remember(s) { mutableStateOf(MoneyFormatter.qty(s.monthlyExtraBirr).replace(",", "")) }
     var requirePin by remember(s) { mutableStateOf(s.requirePinLock) }
+    var useDarkTheme by remember(s) { mutableStateOf(s.themeMode.equals("DARK", ignoreCase = true)) }
 
     var pinWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var rateWorker by remember { mutableStateOf<WorkerEntity?>(null) }
@@ -852,6 +853,17 @@ private fun SettingsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("Dark theme", style = MaterialTheme.typography.titleMedium)
+                        Text("Light theme is default for bright sunlight", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = useDarkTheme, onCheckedChange = { useDarkTheme = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("Optional Owner PIN Lock", style = MaterialTheme.typography.titleMedium)
                         Text("Off by default for fast single-owner entry", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -871,12 +883,13 @@ private fun SettingsSection(
                                 defaultMmPerCover = defMPerCover.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.homegoods.tracker.domain.Units.metersToMm(it) } ?: s.defaultMmPerCover,
                                 dailyExtraSantim = dailyExtra.toDoubleOrNull()?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) } ?: s.dailyExtraSantim,
                                 monthlyExtraSantim = monthlyExtra.toDoubleOrNull()?.let { com.homegoods.tracker.domain.Units.birrToSantim(it) } ?: s.monthlyExtraSantim,
+                                themeMode = if (useDarkTheme) "DARK" else "LIGHT",
                                 requirePinLock = requirePin
                             )
                         )
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) { Text("Save Settings") }
             }
         }
@@ -910,6 +923,8 @@ private fun SettingsSection(
         item {
             SectionCard {
                 SectionHeader("Exports & backup")
+                val backupLabel = s.lastBackupAt?.let { "Last backup: ${formatShortDate(it)}" } ?: "No backup recorded yet"
+                Text(backupLabel, style = MaterialTheme.typography.labelLarge, color = if (s.lastBackupAt == null) BrandColors.WarnAmber else BrandColors.ProfitGreen)
                 Text(syncStatus.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
@@ -921,6 +936,13 @@ private fun SettingsSection(
                 }
                 FilledTonalButton(onClick = onCheckSync, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                     Text("Sync Status")
+                }
+                OutlinedButton(
+                    onClick = { onSaveSettings(s.copy(onboardingCompleted = false)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Open First-Run Setup Wizard")
                 }
             }
         }
