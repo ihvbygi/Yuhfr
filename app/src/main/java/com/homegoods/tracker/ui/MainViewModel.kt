@@ -2,6 +2,7 @@ package com.homegoods.tracker.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.homegoods.tracker.data.local.AutoBackupStore
 import com.homegoods.tracker.data.local.DraftStore
 import com.homegoods.tracker.data.local.PinHasher
 import com.homegoods.tracker.data.local.SessionManager
@@ -32,7 +33,8 @@ sealed interface AppUiMessage {
 class MainViewModel @Inject constructor(
     private val repository: BusinessRepository,
     private val sessionManager: SessionManager,
-    val draftStore: DraftStore
+    val draftStore: DraftStore,
+    private val autoBackupStore: AutoBackupStore
 ) : ViewModel() {
 
     val snapshot: StateFlow<BusinessSnapshot?> = repository.snapshot
@@ -247,7 +249,11 @@ class MainViewModel @Inject constructor(
                 handedOverToOwner = handedOverToOwner,
                 note = note
             )
-            _message.emit(AppUiMessage.Info("Daily cash closing saved"))
+            runCatching {
+                autoBackupStore.saveAndPrune(repository.fullBackup(), maxKeep = 14)
+                repository.markBackupCompleted()
+            }
+            _message.emit(AppUiMessage.Info("Daily cash closing & auto-backup saved"))
         }
     }
 
